@@ -4,6 +4,12 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-11-29
+
+### Security
+- Snippet responses no longer expose the owner's Firebase UID. Every snippet endpoint (including `/api/public/snippets`, `/api/public/snippets/:id`, `/api/shared/:shareId` and `/api/collections/:id/snippets`) drops `userId` and returns an `isOwner` flag for the caller instead (`SnippetView` in `shared/types.ts`). The client decides ownership from `isOwner` (#33).
+- `GET /api/health` no longer puts the raw database error text in its public 503 body. The server still logs it (#33).
+
 ## [2.1.2] - 2026-11-23
 
 ### Security
