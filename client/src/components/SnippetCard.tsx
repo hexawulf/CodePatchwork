@@ -1,5 +1,5 @@
 import { useState, memo } from "react";
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -91,7 +91,7 @@ const SnippetCard = memo(function SnippetCard({
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState("");
 
-  const isOwner = Boolean(user && snippet.userId && user.id === snippet.userId);
+  const isOwner = Boolean(user && snippet.isOwner);
   const copyCode = () => copy(snippet.code || "");
 
   const handleShare = async () => {

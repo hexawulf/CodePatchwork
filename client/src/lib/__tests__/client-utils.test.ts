@@ -10,7 +10,7 @@ import { formatSnippetMarkdown, getSnippetFilename, sortSnippets } from "../snip
 import { getLanguageColor, getLanguageExtension } from "../constants";
 import { cn, stringToColor } from "../utils";
 import { DEFAULT_PREFERENCES, parseStoredPreferences } from "@/contexts/PreferencesContext";
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 
 describe("buildQueryUrl", () => {
   it("preserves single-segment URLs and query strings", () => {
@@ -44,7 +44,7 @@ describe("snippet helpers", () => {
     language: "typescript",
     description: null,
     tags: null,
-    userId: "u1",
+    isOwner: false,
     createdAt: new Date(updatedAt),
     updatedAt: new Date(updatedAt),
     viewCount,

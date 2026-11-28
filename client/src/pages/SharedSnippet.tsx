@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { formatDistanceToNow } from "date-fns";
 import {
   Copy,

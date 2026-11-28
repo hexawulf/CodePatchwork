@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 
 export type VisibilityFilter = "all" | "public" | "private";
 

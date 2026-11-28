@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import Layout from "@/components/Layout";
 
 const ALL_ITEMS_VALUE = "_ALL_";

@@ -7,7 +7,8 @@ import { ArrowLeft, Download } from "lucide-react";
 import { useCollectionContext } from "@/contexts/CollectionContext";
 import { useToast } from "@/hooks/use-toast";
 import SnippetGrid from "@/components/SnippetGrid";
-import type { Collection, Snippet } from "@shared/schema";
+import type { Collection } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 
 export default function CollectionDetail() {
   const [, params] = useRoute<{ id: string }>("/collections/:id");

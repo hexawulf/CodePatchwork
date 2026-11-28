@@ -1,4 +1,4 @@
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { getLanguageExtension, type SortOrder } from "./constants";
 
 export function sortSnippets(snippets: readonly Snippet[], sortOrder: SortOrder | string): Snippet[] {

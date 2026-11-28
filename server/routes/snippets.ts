@@ -12,6 +12,7 @@ import {
   parseId,
   requireOwnedSnippet,
   snippetFilename,
+  toSnippetView,
 } from "./helpers";
 
 const tagsInputSchema = z
@@ -49,7 +50,7 @@ export function registerSnippetRoutes(app: Express): void {
     asyncHandler("GET /api/snippets", "Failed to get snippets", async (req, res) => {
       const filters = buildSnippetFilters(req.query, { userId: req.user!.id });
       const list = await storage.getSnippets(filters);
-      res.json(list);
+      res.json(list.map((s) => toSnippetView(s, req.user!.id)));
     }),
   );
 
@@ -139,7 +140,7 @@ export function registerSnippetRoutes(app: Express): void {
         throw new HttpError(404, "Snippet not found");
       }
       bumpViewCount(id);
-      res.json(snippet);
+      res.json(toSnippetView(snippet, req.user?.id));
     }),
   );
 
@@ -175,7 +176,7 @@ export function registerSnippetRoutes(app: Express): void {
         isFavorite: parsed.data.isFavorite,
         isPublic: parsed.data.isPublic,
       });
-      res.status(201).json(snippet);
+      res.status(201).json(toSnippetView(snippet, req.user!.id));
     }),
   );
 
@@ -187,7 +188,7 @@ export function registerSnippetRoutes(app: Express): void {
       await requireOwnedSnippet(id, req.user!.id, "Not found");
       const dto = updateSnippetSchema.parse(req.body);
       const updated = await storage.updateSnippet(id, dto);
-      res.json(updated);
+      res.json(toSnippetView(updated, req.user!.id));
     }),
   );
 
@@ -211,7 +212,7 @@ export function registerSnippetRoutes(app: Express): void {
       const id = parseId(req.params.id);
       await requireOwnedSnippet(id, req.user!.id);
       const updated = await storage.toggleSnippetFavorite(id);
-      res.json(updated);
+      res.json(toSnippetView(updated, req.user!.id));
     }),
   );
 
@@ -233,7 +234,7 @@ export function registerSnippetRoutes(app: Express): void {
       const id = parseId(req.params.id);
       await requireOwnedSnippet(id, req.user!.id, "Not found");
       const updated = await storage.toggleSnippetPublic(id);
-      res.json(updated);
+      res.json(toSnippetView(updated, req.user!.id));
     }),
   );
 
@@ -258,7 +259,7 @@ export function registerSnippetRoutes(app: Express): void {
       if (!snippet) throw new HttpError(404, "Not found");
       if (!snippet.isPublic) throw new HttpError(403, "Forbidden");
       bumpViewCount(snippet.id);
-      res.json(snippet);
+      res.json(toSnippetView(snippet));
     }),
   );
 
@@ -270,7 +271,7 @@ export function registerSnippetRoutes(app: Express): void {
       const filters = buildSnippetFilters(req.query, { isPublic: true });
       delete filters.favorites;
       const snippets = await storage.getSnippets(filters);
-      res.json(snippets);
+      res.json(snippets.map((s) => toSnippetView(s)));
     }),
   );
 
@@ -282,7 +283,7 @@ export function registerSnippetRoutes(app: Express): void {
       if (!snippet || !snippet.isPublic) {
         throw new HttpError(404, "Snippet not found or not public");
       }
-      res.json(snippet);
+      res.json(toSnippetView(snippet));
     }),
   );
 
