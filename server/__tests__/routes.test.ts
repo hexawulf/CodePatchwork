@@ -28,6 +28,17 @@ vi.mock("firebase-admin/auth", () => ({
   }),
 }));
 
+const db = vi.hoisted(() => ({ fail: false }));
+
+vi.mock("../db", () => ({
+  pool: {
+    query: async () => {
+      if (db.fail) throw new Error('connect ECONNREFUSED 127.0.0.1:5432 (password authentication failed for user "codepatchwork")');
+      return { rows: [{ current_time: "2026-11-29T00:00:00Z" }] };
+    },
+  },
+}));
+
 vi.mock("../logger", () => ({
   default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
@@ -183,6 +194,7 @@ beforeEach(() => {
   state.comments.clear();
   state.items.length = 0;
   state.nextId = 100;
+  db.fail = false;
 
   state.users.set("alice", { id: "alice", email: "alice@example.test", displayName: "Alice" });
   state.users.set("bob", { id: "bob", email: "bob@example.test", displayName: "Bob" });
@@ -603,5 +615,80 @@ describe("id and query validation (CP-08, CP-09)", () => {
     const res = await request(app).get("/api/nope");
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ message: "Not found" });
+  });
+});
+
+describe("snippet responses never carry the owner's Firebase UID", () => {
+  const noUid = (body: unknown) => {
+    const list = Array.isArray(body) ? body : [body];
+    for (const s of list) {
+      expect(s).not.toHaveProperty("userId");
+      expect(typeof (s as { isOwner: unknown }).isOwner).toBe("boolean");
+    }
+    expect(JSON.stringify(body)).not.toContain('"alice"');
+  };
+
+  it("public and shared endpoints say isOwner false and leak no UID", async () => {
+    const app = await makeApp();
+    for (const path of ["/api/public/snippets", "/api/public/snippets/2", "/api/shared/pub-share", "/api/snippets/2"]) {
+      const res = await request(app).get(path);
+      expect(res.status, path).toBe(200);
+      noUid(res.body);
+      expect((Array.isArray(res.body) ? res.body : [res.body]).every((s: any) => s.isOwner === false), path).toBe(true);
+    }
+  });
+
+  it("another signed-in user sees isOwner false on my public snippet", async () => {
+    const app = await makeApp();
+    const res = await request(app).get("/api/snippets/2").set(BOB);
+    expect(res.status).toBe(200);
+    noUid(res.body);
+    expect(res.body.isOwner).toBe(false);
+  });
+
+  it("the owner sees isOwner true on list, get, create, update, favorite and publish", async () => {
+    const app = await makeApp();
+    const responses = [
+      await request(app).get("/api/snippets").set(ALICE),
+      await request(app).get("/api/snippets/1").set(ALICE),
+      await request(app).post("/api/snippets").set(ALICE).send({ title: "n", code: "x()" }),
+      await request(app).put("/api/snippets/1").set(ALICE).send({ title: "a-private-2", code: "secret()", language: "python" }),
+      await request(app).post("/api/snippets/1/favorite").set(ALICE),
+      await request(app).post("/api/snippets/1/publish").set(ALICE),
+    ];
+    for (const res of responses) {
+      expect(res.status).toBeLessThan(300);
+      noUid(res.body);
+      expect((Array.isArray(res.body) ? res.body : [res.body]).every((s: any) => s.isOwner === true)).toBe(true);
+    }
+  });
+
+  it("collection snippet lists mark only the caller's own snippets as theirs", async () => {
+    state.items.push({ collectionId: 11, snippetId: 2 }, { collectionId: 11, snippetId: 3 });
+    const app = await makeApp();
+    const res = await request(app).get("/api/collections/11/snippets").set(BOB);
+    expect(res.status).toBe(200);
+    noUid(res.body);
+    const byId = Object.fromEntries(res.body.map((s: any) => [s.id, s.isOwner]));
+    expect(byId).toEqual({ 2: false, 3: true });
+  });
+});
+
+describe("GET /api/health", () => {
+  it("answers 200 with the database time when the database is up", async () => {
+    const app = await makeApp();
+    const res = await request(app).get("/api/health");
+    expect(res.status).toBe(200);
+    expect(res.body.database).toBe("connected");
+  });
+
+  it("answers 503 without the raw database error when the database is down", async () => {
+    db.fail = true;
+    const app = await makeApp();
+    const res = await request(app).get("/api/health");
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ status: "unhealthy", database: "disconnected" });
+    expect(res.body).not.toHaveProperty("error");
+    expect(JSON.stringify(res.body)).not.toMatch(/ECONNREFUSED|5432|password|codepatchwork/);
   });
 });

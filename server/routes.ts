@@ -43,7 +43,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         status: "unhealthy",
         timestamp: new Date().toISOString(),
         database: "disconnected",
-        error: message,
       });
     }
   });

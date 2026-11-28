@@ -8,6 +8,7 @@ import {
   canViewSnippet,
   parseId,
   requireOwnedCollection,
+  toSnippetView,
 } from "./helpers";
 
 const updateCollectionSchema = insertCollectionSchema.omit({ userId: true });
@@ -41,7 +42,7 @@ export function registerCollectionRoutes(app: Express): void {
       const list = await storage.getCollectionSnippets(id);
       // A snippet that is not the caller's and not public is never returned,
       // even if an item row points at it.
-      res.json(list.filter((s) => canViewSnippet(s, req.user)));
+      res.json(list.filter((s) => canViewSnippet(s, req.user)).map((s) => toSnippetView(s, req.user!.id)));
     }),
   );
 

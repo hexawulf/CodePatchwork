@@ -1,7 +1,8 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
-import type { Snippet, InsertSnippet } from "@shared/schema";
+import type { InsertSnippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import type { VisibilityFilter } from "@/hooks/useSnippets";
 import { useToast } from "@/hooks/use-toast";
 

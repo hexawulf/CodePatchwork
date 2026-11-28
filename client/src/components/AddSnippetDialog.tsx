@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { usePreferences } from "@/contexts/PreferencesContext";
-import type { LibraryMeta, Snippet } from "@shared/schema";
+import type { LibraryMeta } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { LANGUAGES } from "@/lib/constants";
 import CodeBlock from "./CodeBlock";
 import {

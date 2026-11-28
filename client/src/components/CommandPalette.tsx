@@ -14,7 +14,8 @@ import {
   Info,
   FileCode2,
 } from "lucide-react";
-import type { CollectionWithCount, Snippet } from "@shared/schema";
+import type { CollectionWithCount } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { usePreferences, type CodeTheme } from "@/contexts/PreferencesContext";

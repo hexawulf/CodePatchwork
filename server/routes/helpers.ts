@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { z } from "zod";
 import type { Collection, Comment, Snippet, User } from "@shared/schema";
+import type { SnippetView } from "@shared/types";
 import { storage, type SnippetFilters } from "../storage";
 import logger from "../logger";
 
@@ -72,6 +73,12 @@ export function buildSnippetFilters(
 /** Owner always; anyone else only when the snippet is public. */
 export function canViewSnippet(snippet: Snippet, user: User | undefined): boolean {
   return snippet.isPublic === true || (!!user && snippet.userId === user.id);
+}
+
+/** Drop the owner's UID from a snippet and tell the caller whether it is theirs. */
+export function toSnippetView(snippet: Snippet, viewerId?: string): SnippetView {
+  const { userId, ...rest } = snippet;
+  return { ...rest, isOwner: viewerId !== undefined && userId === viewerId };
 }
 
 const LANGUAGE_EXT: Record<string, string> = {

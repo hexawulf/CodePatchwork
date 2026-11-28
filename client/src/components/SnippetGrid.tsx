@@ -1,4 +1,4 @@
-import type { Snippet } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import SnippetCard from "./SnippetCard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle, Code2, Plus } from "lucide-react";

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Collection, Snippet } from "@shared/schema";
+import type { Collection } from "@shared/schema";
+import type { SnippetView as Snippet } from "@shared/types";
 import { FolderPlus, Check, Loader2 } from "lucide-react";
 import { useCollectionContext } from "@/contexts/CollectionContext";
 import {
