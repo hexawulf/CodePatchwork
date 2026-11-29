@@ -90,14 +90,24 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
   });
 
   test("public library meets WCAG 2.1 A/AA in both themes", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("theme", "light"));
     await page.goto("/", { waitUntil: "networkidle" });
     const toggle = page.getByRole("button", { name: "Toggle theme" });
-    for (let attempt = 0; attempt < 2; attempt++) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.mouse.move(0, 0);
+
+    for (const theme of ["light", "dark"] as const) {
+      const shouldBeDark = theme === "dark";
+      const isDark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+      if (isDark !== shouldBeDark) await toggle.click();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+        .toBe(shouldBeDark);
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa"])
         .analyze();
       expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
-      await toggle.click();
     }
   });
 
