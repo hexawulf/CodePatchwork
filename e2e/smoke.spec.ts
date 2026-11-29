@@ -2,6 +2,12 @@ import { expect, test } from "@playwright/test";
 
 test.describe("CodePatchwork 2.0 E2E smoke", () => {
   test("health, public API, and meta endpoints respond cleanly", async ({ request }) => {
+    const home = await request.get("/");
+    expect(home.status()).toBe(200);
+    const csp = home.headers()["content-security-policy"];
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).not.toContain("'unsafe-eval'");
+
     const health = await request.get("/api/health");
     expect(health.status()).toBe(200);
     const healthBody = await health.json();
