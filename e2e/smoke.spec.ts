@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 test.describe("CodePatchwork 2.0 E2E smoke", () => {
   test("health, public API, and meta endpoints respond cleanly", async ({ request }) => {
@@ -79,14 +80,25 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     );
     expect(afterDark).not.toBe(beforeDark);
 
-    // Open About modal and verify fleetwide Developer attribution
+    // Open About modal without exposing developer contact details in test output.
     await page.getByRole("button", { name: "About CodePatchwork" }).click();
-    await expect(page.getByText("Erling Wulf Weinreich (0xWulf)")).toBeVisible();
-    await expect(page.locator('a[href="mailto:dev@0xwulf.dev"]')).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Developer" })).toBeVisible();
     await page.keyboard.press("Escape");
 
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
+  });
+
+  test("public library meets WCAG 2.1 A/AA in both themes", async ({ page }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    const toggle = page.getByRole("button", { name: "Toggle theme" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa"])
+        .analyze();
+      expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+      await toggle.click();
+    }
   });
 
   test("shared snippet page injects OG meta and serves plain-text raw endpoint", async ({
