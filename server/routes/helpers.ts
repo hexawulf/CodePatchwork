@@ -22,7 +22,15 @@ export function isValidId(raw: string): boolean {
   return id >= 1 && id <= MAX_ID;
 }
 
-export function parseId(raw: string): number {
+export function parseRouteParam(raw: string | string[]): string {
+  if (typeof raw !== "string") {
+    throw new HttpError(400, "Invalid route parameter");
+  }
+  return raw;
+}
+
+export function parseId(value: string | string[]): number {
+  const raw = parseRouteParam(value);
   if (!isValidId(raw)) {
     throw new HttpError(400, "Invalid ID");
   }

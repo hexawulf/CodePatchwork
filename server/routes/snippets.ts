@@ -10,6 +10,7 @@ import {
   buildSnippetFilters,
   canViewSnippet,
   parseId,
+  parseRouteParam,
   requireOwnedSnippet,
   snippetFilename,
   toSnippetView,
@@ -247,7 +248,7 @@ export function registerSnippetRoutes(app: Express): void {
   app.get(
     "/api/shared/:shareId/raw",
     asyncHandler("GET /api/shared/:shareId/raw", "Failed to fetch raw shared snippet", async (req, res) => {
-      const snippet = await storage.getSnippetByShareId(req.params.shareId);
+      const snippet = await storage.getSnippetByShareId(parseRouteParam(req.params.shareId));
       if (!snippet) throw new HttpError(404, "Not found");
       if (!snippet.isPublic) throw new HttpError(403, "Forbidden");
       bumpViewCount(snippet.id);
@@ -261,7 +262,7 @@ export function registerSnippetRoutes(app: Express): void {
   app.get(
     "/api/shared/:shareId",
     asyncHandler("GET /api/shared/:shareId", "Failed to fetch shared snippet", async (req, res) => {
-      const snippet = await storage.getSnippetByShareId(req.params.shareId);
+      const snippet = await storage.getSnippetByShareId(parseRouteParam(req.params.shareId));
       if (!snippet) throw new HttpError(404, "Not found");
       if (!snippet.isPublic) throw new HttpError(403, "Forbidden");
       bumpViewCount(snippet.id);
