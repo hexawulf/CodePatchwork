@@ -105,7 +105,7 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
         .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
         .toBe(shouldBeDark);
       const results = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa"])
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
         .analyze();
       expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
     }
