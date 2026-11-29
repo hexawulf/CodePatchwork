@@ -14,7 +14,7 @@ Overall risk: **Low after fixes**. A full source review covered the Express API,
 
 Top risks addressed: unbounded import batches increased database work; one import error path returned raw database diagnostics; response DTOs included owner UID fields the client did not use; and the CSP allowed `eval` without a demonstrated need.
 
-**Manual actions required:** none. Before release, the operator should complete the signed-in click-through listed in §5 because the E2E suite intentionally does not authenticate with a real Firebase account.
+**Manual action required before release:** complete the signed-in click-through listed in §5. The E2E suite intentionally does not authenticate with a real Firebase account.
 
 ## 2. Scope & method
 
