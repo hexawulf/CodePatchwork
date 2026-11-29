@@ -1,7 +1,7 @@
 # CodePatchwork
 
 [![Live](https://img.shields.io/badge/Live-codepatchwork.com-0d9488?style=flat-square)](https://codepatchwork.com)
-[![Version](https://img.shields.io/badge/version-2.1.3-0d9488?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/version-3.0.0-0d9488?style=flat-square)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](package.json)
 [![CI](https://github.com/hexawulf/CodePatchwork/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/CodePatchwork/actions/workflows/ci.yml)
 
@@ -9,7 +9,11 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 **Live instance:** [https://codepatchwork.com](https://codepatchwork.com)
 
-![CodePatchwork 2.0 Library (Dark Mode)](docs/screenshots/library-dark.png)
+![CodePatchwork 3.0 Library (Dark Mode)](docs/screenshots/library-dark.png)
+
+## Release history
+
+- [3.0.0 — 2026-11-30](CHANGELOG.md#300--2026-11-30)
 
 ## Screenshots
 
@@ -27,16 +31,16 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
   <tr>
     <td width="50%">
       <strong>Light Mode</strong><br/>
-      <img src="docs/screenshots/library-light.png" alt="CodePatchwork 2.0 Library in Light Mode" />
+      <img src="docs/screenshots/library-light.png" alt="CodePatchwork 3.0 Library in Light Mode" />
     </td>
     <td width="50%">
       <strong>Dark Mode</strong><br/>
-      <img src="docs/screenshots/library-dark.png" alt="CodePatchwork 2.0 Library in Dark Mode" />
+      <img src="docs/screenshots/library-dark.png" alt="CodePatchwork 3.0 Library in Dark Mode" />
     </td>
   </tr>
 </table>
 
-## Features (v2.0)
+## Features (v3.0)
 
 - **Unified Library Workspace** — Single-screen library at `/` with live language & tag facet counts (`GET /api/meta`), visibility filters (All / Public / Private), Favorites view, sorting, and instant Grid / List layout switching.
 - **Snippet Inspector Drawer** — Click any snippet card to read full syntax-highlighted code with line-number and word-wrap toggles, Copy Code, Copy as Markdown fence, Download as File (auto-extension by language), Duplicate, inline Collection membership toggles, and inline Comments.
@@ -51,11 +55,11 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 | Layer | Stack |
 |---|---|
-| Frontend | React 18, TypeScript, Vite 6 (vendor chunk splitting), Tailwind CSS 3, Radix UI, Wouter, TanStack Query 5, `prism-react-renderer` |
-| Backend | Node.js (ESM), Express 4, Helmet, Winston, Zod |
+| Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4, Radix UI, Wouter, TanStack Query 5, `prism-react-renderer` |
+| Backend | Node.js (ESM), Express 5, Helmet, Winston, Zod |
 | Database | PostgreSQL (B-tree + GIN indexes), Drizzle ORM, `drizzle-zod`, `pg` |
 | Auth | Firebase Authentication (client) + Firebase Admin SDK (server token verification) |
-| Testing | Vitest 4, Supertest |
+| Testing | Vitest 4, Supertest, Playwright, axe-core |
 
 ## Architecture
 
@@ -170,10 +174,6 @@ pm2 reload codepatchwork --update-env
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Developer
-
-Erling Wulf Weinreich (0xWulf) · [dev@0xwulf.dev](mailto:dev@0xwulf.dev)
 
 ## License
 

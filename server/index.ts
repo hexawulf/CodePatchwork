@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-dotenv.config();
+dotenv.config({ quiet: true });
 
 import fs from "fs";
 import path from "path";
@@ -65,7 +65,6 @@ app.use(
         scriptSrc: [
           "'self'",
           "'unsafe-inline'",
-          "'unsafe-eval'",
           "https://www.gstatic.com",
           "https://apis.google.com",
           "https://*.firebaseio.com",

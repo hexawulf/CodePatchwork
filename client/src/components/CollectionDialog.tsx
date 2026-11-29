@@ -1,5 +1,5 @@
 import { useState, useEffect, type FormEvent } from "react";
-import type { Collection } from "@shared/schema";
+import type { CollectionView } from "@shared/types";
 import { useCollectionContext } from "@/contexts/CollectionContext";
 import {
   Dialog,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 interface CollectionDialogProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  collectionToEdit?: Collection | null;
+  collectionToEdit?: CollectionView | null;
   isEditMode?: boolean;
 }
 

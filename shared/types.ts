@@ -1,4 +1,11 @@
-import type { Comment, Snippet } from "./schema";
+import type { Collection, CollectionWithCount, Comment, Snippet, User } from "./schema";
+
+// User API responses retain the caller's profile and omit unused timestamps.
+export type UserView = Omit<User, "createdAt" | "updatedAt">;
+
+// Collection API responses never include the owner's Firebase UID.
+export type CollectionView = Omit<Collection, "userId">;
+export type CollectionWithCountView = Omit<CollectionWithCount, "userId">;
 
 // What GET /api/snippets/:id/comments returns: the author's display name
 // instead of their Firebase UID, which is never sent to other users.

@@ -31,7 +31,7 @@ export function setCanonical(html: string, href: string | null): string {
   return html.replace(/<head[^>]*>/, (head) => `${head}\n    ${tag}`);
 }
 
-/** Pathname for HTML selection. `app.use("*")` rewrites `req.path` to `/`, so callers pass `originalUrl`. */
+/** Pathname for HTML selection. Wildcard middleware receives the root path, so callers pass `originalUrl`. */
 export function pathnameFromOriginalUrl(originalUrl: string): string {
   const pathOnly = originalUrl.split("?")[0] || "/";
   return pathOnly.startsWith("/") ? pathOnly : `/${pathOnly}`;
@@ -91,7 +91,7 @@ export async function setupVite(app: Express, server: Server) {
   });
 
   app.use(vite.middlewares);
-  app.use("*", async (req, res, next) => {
+  app.use("/{*splat}", async (req, res, next) => {
     const url = req.originalUrl;
 
     try {
@@ -173,7 +173,7 @@ export function serveStatic(app: Express) {
   });
 
   // `/` is served by express.static as dist/public/index.html, which keeps the homepage canonical.
-  app.use("*", (req, res) => {
+  app.use("/{*splat}", (req, res) => {
     res
       .setHeader("Content-Type", "text/html; charset=UTF-8")
       .setHeader("Cache-Control", "no-cache")

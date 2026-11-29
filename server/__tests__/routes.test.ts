@@ -28,7 +28,7 @@ vi.mock("firebase-admin/auth", () => ({
   }),
 }));
 
-const db = vi.hoisted(() => ({ fail: false }));
+const db = vi.hoisted(() => ({ fail: false, importFail: false }));
 
 vi.mock("../db", () => ({
   pool: {
@@ -66,6 +66,7 @@ vi.mock("../storage", () => {
     },
     getSnippet: async (id: number) => state.snippets.get(id),
     createSnippet: async (s: any) => {
+      if (db.importFail) throw new Error('column "userid" violates private database constraint');
       const row = { id: state.nextId++, isPublic: false, isFavorite: false, shareId: null, ...s };
       state.snippets.set(row.id, row);
       return row;
@@ -235,6 +236,9 @@ describe("POST /api/auth/user (CP-01)", () => {
     expect(res.status).toBe(201);
     expect(res.body.id).toBe("carol");
     expect(res.body.email).toBe("carol@example.test");
+    expect(res.body).not.toHaveProperty("createdAt");
+    expect(res.body).not.toHaveProperty("updatedAt");
+    expect(res.body.displayName).toBe("carol");
     expect(state.users.get("alice").email).toBe("alice@example.test");
   });
 
@@ -242,6 +246,19 @@ describe("POST /api/auth/user (CP-01)", () => {
     const app = await makeApp();
     const res = await request(app).post("/api/auth/user").send({ idToken: { a: 1 } });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("GET /api/auth/me", () => {
+  it("returns the caller's profile without unused timestamps", async () => {
+    const app = await makeApp();
+    const res = await request(app).get("/api/auth/me").set(ALICE);
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe("alice");
+    expect(res.body.email).toBe("alice@example.test");
+    expect(res.body.displayName).toBe("Alice");
+    expect(res.body).not.toHaveProperty("createdAt");
+    expect(res.body).not.toHaveProperty("updatedAt");
   });
 });
 
@@ -280,6 +297,7 @@ describe("collections and private snippets (CP-02)", () => {
       .set(ALICE)
       .send({ name: "renamed", description: "desc", userId: "bob" });
     expect(ok.status).toBe(200);
+    expect(ok.body).not.toHaveProperty("userId");
     expect(state.collections.get(10)).toMatchObject({ name: "renamed", userId: "alice" });
 
     const denied = await request(app)
@@ -294,6 +312,22 @@ describe("collections and private snippets (CP-02)", () => {
     expect((await request(app).delete("/api/collections/10").set(BOB)).status).toBe(403);
     expect((await request(app).delete("/api/collections/10").set(ALICE)).status).toBe(204);
     expect(state.collections.has(10)).toBe(false);
+  });
+
+  it("collection responses omit the owner's Firebase UID", async () => {
+    const app = await makeApp();
+    const list = await request(app).get("/api/collections").set(ALICE);
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).not.toHaveProperty("userId");
+
+    const detail = await request(app).get("/api/collections/10").set(ALICE);
+    expect(detail.status).toBe(200);
+    expect(detail.body).not.toHaveProperty("userId");
+
+    const created = await request(app).post("/api/collections").set(ALICE).send({ name: "new" });
+    expect(created.status).toBe(201);
+    expect(created.body).not.toHaveProperty("userId");
   });
 
   it("GET /api/snippets/:id/collections returns caller membership and hides private snippets", async () => {
@@ -341,7 +375,9 @@ describe("comments (CP-03)", () => {
       .set(BOB)
       .send({ content: "hello", userId: "alice", snippetId: 1 });
     expect(res.status).toBe(201);
-    expect(res.body.userId).toBe("bob");
+    expect(res.body).not.toHaveProperty("userId");
+    expect(res.body.authorName).toBe("Bob");
+    expect(state.comments.get(res.body.id).userId).toBe("bob");
     expect(res.body.snippetId).toBe(2);
   });
 
@@ -352,6 +388,8 @@ describe("comments (CP-03)", () => {
       .set(BOB)
       .send({ content: "edited", snippetId: 1, userId: "alice" });
     expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty("userId");
+    expect(res.body.authorName).toBe("Bob");
     expect(state.comments.get(51)).toMatchObject({ content: "edited", snippetId: 2, userId: "bob" });
   });
 
@@ -418,6 +456,13 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     const app = await makeApp();
     expect((await request(app).post("/api/snippets/import").set(ALICE).send({ snippets: "bad" })).status).toBe(400);
 
+    const tooMany = await request(app)
+      .post("/api/snippets/import")
+      .set(ALICE)
+      .send({ snippets: Array.from({ length: 101 }, (_, i) => ({ title: `snippet-${i}`, code: "x" })) });
+    expect(tooMany.status).toBe(413);
+    expect(state.snippets.size).toBe(3);
+
     const res = await request(app)
       .post("/api/snippets/import")
       .set(ALICE)
@@ -430,6 +475,22 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     expect(res.status).toBe(201);
     expect(res.body.success).toHaveLength(1);
     expect(res.body.failed).toHaveLength(1);
+  });
+
+  it("does not return database error text from a failed snippet import", async () => {
+    const app = await makeApp();
+    db.importFail = true;
+    try {
+      const res = await request(app)
+        .post("/api/snippets/import")
+        .set(ALICE)
+        .send({ snippets: [{ title: "fails", code: "x" }] });
+      expect(res.status).toBe(201);
+      expect(res.body.failed[0].reason).toBe("Failed to save snippet");
+      expect(JSON.stringify(res.body)).not.toContain("private database constraint");
+    } finally {
+      db.importFail = false;
+    }
   });
 
   it("supports visibility and pagination filters on GET /api/snippets", async () => {

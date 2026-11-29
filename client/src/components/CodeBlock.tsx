@@ -53,6 +53,8 @@ export default function CodeBlock({
       <Highlight theme={theme} code={displayCode} language={normalizedLanguage}>
         {({ className, style, tokens, getLineProps, getTokenProps }) => (
           <pre
+            tabIndex={0}
+            aria-label={`${normalizedLanguage} code snippet`}
             style={{
               ...style,
               margin: 0,

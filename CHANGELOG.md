@@ -4,6 +4,20 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] — 2026-11-30
+
+### Security
+- Fixed four audit findings: capped snippet imports, replaced raw database errors with stable client messages, removed unused owner IDs from collection/comment views while preserving caller-owned profile fields, and removed `unsafe-eval` from the Content Security Policy. See [the security audit](docs/security/SECURITY_AUDIT_2026-11-30.md).
+
+### Changed
+- Upgraded to React 19, Express 5, Tailwind CSS 4, Vite 8, dotenv 18, `@types/node` 26, and tailwind-merge 3; refreshed compatible minor and patch dependencies.
+- Added tagged source releases with a CycloneDX production SBOM, SHA256 checksums, and provenance attestations. Release assets contain source only; CI builds are not published.
+- Updated the public library spacing and refreshed the documented screenshots.
+
+### Fixed
+- Updated Express SPA fallback routes for Express 5 path syntax and normalized route parameters.
+- Added WCAG 2.1 A/AA automated checks in both themes and expanded release asset contract tests.
+
 ## [2.1.3] - 2026-11-29
 
 ### Security

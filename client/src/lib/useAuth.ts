@@ -11,8 +11,6 @@ export interface AppUser {
   email: string | null;
   displayName: string | null;
   photoURL: string | null;
-  createdAt: string;
-  updatedAt: string;
 }
 
 async function syncBackendUser(idToken: string): Promise<AppUser | null> {

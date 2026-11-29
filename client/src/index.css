@@ -1,6 +1,5 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../../tailwind.config.ts";
 
 :root {
   --background: 210 20% 98%;
@@ -29,7 +28,7 @@
   --background: 222 33% 7%;
   --foreground: 210 40% 96%;
   --muted: 217 24% 14%;
-  --muted-foreground: 215 18% 60%;
+  --muted-foreground: 215 18% 75%;
   --popover: 222 28% 10%;
   --popover-foreground: 210 40% 96%;
   --card: 222 28% 10%;
@@ -37,7 +36,7 @@
   --border: 217 22% 18%;
   --input: 217 22% 18%;
   --primary: 172 66% 45%;
-  --primary-foreground: 222 47% 8%;
+  --primary-foreground: 222 47% 4%;
   --secondary: 217 24% 15%;
   --secondary-foreground: 210 40% 96%;
   --accent: 175 40% 15%;

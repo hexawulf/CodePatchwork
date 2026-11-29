@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Collection } from "@shared/schema";
+import type { CollectionView } from "@shared/types";
 import type { SnippetView as Snippet } from "@shared/types";
 import { FolderPlus, Check, Loader2 } from "lucide-react";
 import { useCollectionContext } from "@/contexts/CollectionContext";
@@ -30,7 +30,7 @@ export default function AddToCollectionDialog({
   const [isAdding, setIsAdding] = useState(false);
   const { addSnippetToCollection } = useCollectionContext();
 
-  const { data: collections = [], isLoading } = useQuery<Collection[]>({
+  const { data: collections = [], isLoading } = useQuery<CollectionView[]>({
     queryKey: ["/api/collections"],
     enabled: open,
     retry: 1,
