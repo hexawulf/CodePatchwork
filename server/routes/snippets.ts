@@ -120,10 +120,11 @@ export function registerSnippetRoutes(app: Express): void {
           });
           success.push({ id: created.id, title: created.title });
         } catch (err: unknown) {
+          logger.error("POST /api/snippets/import item error:", err instanceof Error ? err.message : String(err));
           failed.push({
             index: i,
             title: s.title,
-            reason: err instanceof Error ? err.message : String(err),
+            reason: "Failed to save snippet",
           });
         }
       }

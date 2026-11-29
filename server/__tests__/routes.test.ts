@@ -28,7 +28,7 @@ vi.mock("firebase-admin/auth", () => ({
   }),
 }));
 
-const db = vi.hoisted(() => ({ fail: false }));
+const db = vi.hoisted(() => ({ fail: false, importFail: false }));
 
 vi.mock("../db", () => ({
   pool: {
@@ -66,6 +66,7 @@ vi.mock("../storage", () => {
     },
     getSnippet: async (id: number) => state.snippets.get(id),
     createSnippet: async (s: any) => {
+      if (db.importFail) throw new Error('column "userid" violates private database constraint');
       const row = { id: state.nextId++, isPublic: false, isFavorite: false, shareId: null, ...s };
       state.snippets.set(row.id, row);
       return row;
@@ -437,6 +438,22 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     expect(res.status).toBe(201);
     expect(res.body.success).toHaveLength(1);
     expect(res.body.failed).toHaveLength(1);
+  });
+
+  it("does not return database error text from a failed snippet import", async () => {
+    const app = await makeApp();
+    db.importFail = true;
+    try {
+      const res = await request(app)
+        .post("/api/snippets/import")
+        .set(ALICE)
+        .send({ snippets: [{ title: "fails", code: "x" }] });
+      expect(res.status).toBe(201);
+      expect(res.body.failed[0].reason).toBe("Failed to save snippet");
+      expect(JSON.stringify(res.body)).not.toContain("private database constraint");
+    } finally {
+      db.importFail = false;
+    }
   });
 
   it("supports visibility and pagination filters on GET /api/snippets", async () => {
