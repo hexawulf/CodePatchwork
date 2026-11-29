@@ -20,7 +20,7 @@ import {
   Hash,
   ExternalLink,
 } from "lucide-react";
-import type { CollectionWithCount } from "@shared/schema";
+import type { CollectionWithCountView } from "@shared/types";
 import type { SnippetView as Snippet } from "@shared/types";
 import { cn } from "@/lib/utils";
 import { getLanguageColor } from "@/lib/constants";
@@ -90,7 +90,7 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
 
   const isOwner = Boolean(user && snippet?.isOwner);
 
-  const { data: collections = [] } = useQuery<CollectionWithCount[]>({
+  const { data: collections = [] } = useQuery<CollectionWithCountView[]>({
     queryKey: ["/api/collections"],
     enabled: Boolean(snippet && user && !isPublicView),
   });

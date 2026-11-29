@@ -236,6 +236,9 @@ describe("POST /api/auth/user (CP-01)", () => {
     expect(res.status).toBe(201);
     expect(res.body.id).toBe("carol");
     expect(res.body.email).toBe("carol@example.test");
+    expect(res.body).not.toHaveProperty("createdAt");
+    expect(res.body).not.toHaveProperty("updatedAt");
+    expect(res.body.displayName).toBe("carol");
     expect(state.users.get("alice").email).toBe("alice@example.test");
   });
 
@@ -243,6 +246,19 @@ describe("POST /api/auth/user (CP-01)", () => {
     const app = await makeApp();
     const res = await request(app).post("/api/auth/user").send({ idToken: { a: 1 } });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("GET /api/auth/me", () => {
+  it("returns the caller's profile without unused timestamps", async () => {
+    const app = await makeApp();
+    const res = await request(app).get("/api/auth/me").set(ALICE);
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe("alice");
+    expect(res.body.email).toBe("alice@example.test");
+    expect(res.body.displayName).toBe("Alice");
+    expect(res.body).not.toHaveProperty("createdAt");
+    expect(res.body).not.toHaveProperty("updatedAt");
   });
 });
 
@@ -281,6 +297,7 @@ describe("collections and private snippets (CP-02)", () => {
       .set(ALICE)
       .send({ name: "renamed", description: "desc", userId: "bob" });
     expect(ok.status).toBe(200);
+    expect(ok.body).not.toHaveProperty("userId");
     expect(state.collections.get(10)).toMatchObject({ name: "renamed", userId: "alice" });
 
     const denied = await request(app)
@@ -295,6 +312,22 @@ describe("collections and private snippets (CP-02)", () => {
     expect((await request(app).delete("/api/collections/10").set(BOB)).status).toBe(403);
     expect((await request(app).delete("/api/collections/10").set(ALICE)).status).toBe(204);
     expect(state.collections.has(10)).toBe(false);
+  });
+
+  it("collection responses omit the owner's Firebase UID", async () => {
+    const app = await makeApp();
+    const list = await request(app).get("/api/collections").set(ALICE);
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).not.toHaveProperty("userId");
+
+    const detail = await request(app).get("/api/collections/10").set(ALICE);
+    expect(detail.status).toBe(200);
+    expect(detail.body).not.toHaveProperty("userId");
+
+    const created = await request(app).post("/api/collections").set(ALICE).send({ name: "new" });
+    expect(created.status).toBe(201);
+    expect(created.body).not.toHaveProperty("userId");
   });
 
   it("GET /api/snippets/:id/collections returns caller membership and hides private snippets", async () => {
@@ -342,7 +375,9 @@ describe("comments (CP-03)", () => {
       .set(BOB)
       .send({ content: "hello", userId: "alice", snippetId: 1 });
     expect(res.status).toBe(201);
-    expect(res.body.userId).toBe("bob");
+    expect(res.body).not.toHaveProperty("userId");
+    expect(res.body.authorName).toBe("Bob");
+    expect(state.comments.get(res.body.id).userId).toBe("bob");
     expect(res.body.snippetId).toBe(2);
   });
 
@@ -353,6 +388,8 @@ describe("comments (CP-03)", () => {
       .set(BOB)
       .send({ content: "edited", snippetId: 1, userId: "alice" });
     expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty("userId");
+    expect(res.body.authorName).toBe("Bob");
     expect(state.comments.get(51)).toMatchObject({ content: "edited", snippetId: 2, userId: "bob" });
   });
 

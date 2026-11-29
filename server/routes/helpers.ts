@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { z } from "zod";
 import type { Collection, Comment, Snippet, User } from "@shared/schema";
-import type { SnippetView } from "@shared/types";
+import type { CollectionView, CommentView, SnippetView, UserView } from "@shared/types";
 import { storage, type SnippetFilters } from "../storage";
 import logger from "../logger";
 
@@ -79,6 +79,21 @@ export function canViewSnippet(snippet: Snippet, user: User | undefined): boolea
 export function toSnippetView(snippet: Snippet, viewerId?: string): SnippetView {
   const { userId, ...rest } = snippet;
   return { ...rest, isOwner: viewerId !== undefined && userId === viewerId };
+}
+
+export function toUserView(user: User): UserView {
+  const { createdAt: _createdAt, updatedAt: _updatedAt, ...view } = user;
+  return view;
+}
+
+export function toCollectionView(collection: Collection): CollectionView {
+  const { userId: _userId, ...view } = collection;
+  return view;
+}
+
+export function toCommentView(comment: Comment, authorName?: string | null): CommentView {
+  const { userId: _userId, ...view } = comment;
+  return { ...view, authorName: authorName?.trim() || "Anonymous" };
 }
 
 const LANGUAGE_EXT: Record<string, string> = {

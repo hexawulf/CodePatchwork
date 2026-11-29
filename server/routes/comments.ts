@@ -9,6 +9,7 @@ import {
   canViewSnippet,
   parseId,
   requireOwnedComment,
+  toCommentView,
 } from "./helpers";
 
 const updateCommentSchema = z.object({
@@ -45,7 +46,7 @@ export function registerCommentRoutes(app: Express): void {
         userId: req.user!.id,
       });
       const created = await storage.createComment(dto);
-      res.status(201).json(created);
+      res.status(201).json(toCommentView(created, req.user!.displayName));
     }),
   );
 
@@ -58,7 +59,7 @@ export function registerCommentRoutes(app: Express): void {
       // Only the text may change; snippetId and userId are fixed at creation.
       const { content } = updateCommentSchema.parse(req.body);
       const updated = await storage.updateComment(id, { content });
-      res.json(updated);
+      res.json(toCommentView(updated, req.user!.displayName));
     }),
   );
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import Layout from "@/components/Layout";
-import type { CollectionWithCount } from "@shared/schema";
+import type { CollectionWithCountView } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Plus, FolderOpen, Pencil, Trash2, MoreVertical, ArrowRight } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
@@ -26,14 +26,14 @@ import CollectionDialog from "@/components/CollectionDialog";
 import { useQuery } from "@tanstack/react-query";
 
 export default function Collections() {
-  const [collectionToDelete, setCollectionToDelete] = useState<CollectionWithCount | null>(null);
+  const [collectionToDelete, setCollectionToDelete] = useState<CollectionWithCountView | null>(null);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
-  const [collectionToEdit, setCollectionToEdit] = useState<CollectionWithCount | null>(null);
+  const [collectionToEdit, setCollectionToEdit] = useState<CollectionWithCountView | null>(null);
   const [, navigate] = useLocation();
 
   const { deleteCollection, setActiveCollectionId } = useCollectionContext();
 
-  const { data: collections = [], isLoading, error } = useQuery<CollectionWithCount[]>({
+  const { data: collections = [], isLoading, error } = useQuery<CollectionWithCountView[]>({
     queryKey: ["/api/collections"],
     retry: 1,
   });

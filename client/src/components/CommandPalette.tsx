@@ -14,7 +14,7 @@ import {
   Info,
   FileCode2,
 } from "lucide-react";
-import type { CollectionWithCount } from "@shared/schema";
+import type { CollectionWithCountView } from "@shared/types";
 import type { SnippetView as Snippet } from "@shared/types";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -64,7 +64,7 @@ export default function CommandPalette() {
     enabled: isCommandOpen,
   });
 
-  const { data: collections = [] } = useQuery<CollectionWithCount[]>({
+  const { data: collections = [] } = useQuery<CollectionWithCountView[]>({
     queryKey: ["/api/collections"],
     enabled: isCommandOpen && isAuthenticated,
   });

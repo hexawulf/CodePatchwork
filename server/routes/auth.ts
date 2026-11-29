@@ -3,6 +3,7 @@ import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { storage } from "../storage";
 import logger from "../logger";
 import { authMiddleware } from "../middleware/auth";
+import { toUserView } from "./helpers";
 
 export function registerAuthRoutes(app: Express): void {
   app.post("/api/auth/user", async (req, res) => {
@@ -28,7 +29,7 @@ export function registerAuthRoutes(app: Express): void {
         displayName: decoded.name ?? null,
         photoURL: decoded.picture ?? null,
       });
-      return res.status(201).json(user);
+      return res.status(201).json(toUserView(user));
     } catch (err: unknown) {
       logger.error("/api/auth/user error:", err instanceof Error ? err.message : String(err));
       return res.status(500).json({ message: "Auth + upsert failed" });
@@ -36,6 +37,6 @@ export function registerAuthRoutes(app: Express): void {
   });
 
   app.get("/api/auth/me", authMiddleware, (req, res) => {
-    res.json(req.user);
+    res.json(toUserView(req.user!));
   });
 }

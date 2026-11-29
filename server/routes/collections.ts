@@ -8,6 +8,7 @@ import {
   canViewSnippet,
   parseId,
   requireOwnedCollection,
+  toCollectionView,
   toSnippetView,
 } from "./helpers";
 
@@ -19,7 +20,7 @@ export function registerCollectionRoutes(app: Express): void {
     authMiddleware,
     asyncHandler("GET /api/collections", "Failed to fetch collections", async (req, res) => {
       const cols = await storage.getCollections(req.user!.id);
-      res.json(cols);
+      res.json(cols.map(toCollectionView));
     }),
   );
 
@@ -29,7 +30,7 @@ export function registerCollectionRoutes(app: Express): void {
     asyncHandler("GET /api/collections/:id", "Failed to fetch collection", async (req, res) => {
       const id = parseId(req.params.id);
       const col = await requireOwnedCollection(id, req.user!.id);
-      res.json(col);
+      res.json(toCollectionView(col));
     }),
   );
 
@@ -55,7 +56,7 @@ export function registerCollectionRoutes(app: Express): void {
         userId: req.user!.id,
       });
       const created = await storage.createCollection(dto);
-      res.status(201).json(created);
+      res.status(201).json(toCollectionView(created));
     }),
   );
 
@@ -67,7 +68,7 @@ export function registerCollectionRoutes(app: Express): void {
       await requireOwnedCollection(id, req.user!.id);
       const dto = updateCollectionSchema.parse(req.body);
       const updated = await storage.updateCollection(id, dto);
-      res.json(updated);
+      res.json(toCollectionView(updated));
     }),
   );
 
