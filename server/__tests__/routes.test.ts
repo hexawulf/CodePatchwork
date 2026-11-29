@@ -418,6 +418,13 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     const app = await makeApp();
     expect((await request(app).post("/api/snippets/import").set(ALICE).send({ snippets: "bad" })).status).toBe(400);
 
+    const tooMany = await request(app)
+      .post("/api/snippets/import")
+      .set(ALICE)
+      .send({ snippets: Array.from({ length: 101 }, (_, i) => ({ title: `snippet-${i}`, code: "x" })) });
+    expect(tooMany.status).toBe(413);
+    expect(state.snippets.size).toBe(3);
+
     const res = await request(app)
       .post("/api/snippets/import")
       .set(ALICE)

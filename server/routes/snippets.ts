@@ -23,6 +23,8 @@ const tagsInputSchema = z
     return null;
   });
 
+const MAX_IMPORT_ITEMS = 100;
+
 const createSnippetSchema = z.object({
   title: z.string().trim().min(1, "Title is required"),
   code: z.string().min(1, "Code is required"),
@@ -85,6 +87,9 @@ export function registerSnippetRoutes(app: Express): void {
 
       if (!Array.isArray(snippets)) {
         throw new HttpError(400, "Invalid input: snippets must be an array");
+      }
+      if (snippets.length > MAX_IMPORT_ITEMS) {
+        throw new HttpError(413, `Import cannot contain more than ${MAX_IMPORT_ITEMS} snippets`);
       }
 
       const success: { id: number; title: string }[] = [];
