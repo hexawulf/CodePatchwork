@@ -74,7 +74,7 @@ export default function PublicHome() {
 
   return (
     <Layout isPublicView={true}>
-      <section className="mb-6 rounded-2xl border border-border bg-gradient-to-br from-primary/10 via-card to-card px-5 py-6 text-center shadow-sm sm:py-7">
+      <section className="mb-6 rounded-2xl border border-border bg-gradient-to-br from-primary/10 via-card to-card px-5 py-5 text-center shadow-sm sm:py-6">
         <div className="mx-auto mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-0.5 text-xs font-medium text-primary">
           <Sparkles className="h-3.5 w-3.5" />
           Public Snippet Gallery
