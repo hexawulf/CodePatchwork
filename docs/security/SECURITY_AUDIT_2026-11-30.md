@@ -1,0 +1,167 @@
+# Security Audit — CodePatchwork — 2026-11-30
+
+## 1. Executive summary
+
+Overall risk: **Low after fixes**. A full source review covered the Express API, React rendering, PostgreSQL/Drizzle storage, authentication and ownership checks, dependencies, and GitHub Actions. Four findings were confirmed: one medium and three low. All four are fixed in separate commits with regression coverage. No committed credential candidate was identified by manual history review; dedicated secrets scanners were unavailable.
+
+| Severity | Found | Confirmed | Fixed | Deferred | Rejected |
+|---|---:|---:|---:|---:|---:|
+| Critical | 0 | 0 | 0 | 0 | 0 |
+| High | 0 | 0 | 0 | 0 | 0 |
+| Medium | 1 | 1 | 1 | 0 | 0 |
+| Low | 3 | 3 | 3 | 0 | 0 |
+| Info | 0 | 0 | 0 | 0 | 0 |
+
+Top risks addressed: unbounded import batches increased database work; one import error path returned raw database diagnostics; response DTOs included owner UID fields the client did not use; and the CSP allowed `eval` without a demonstrated need.
+
+**Manual actions required:** none. Before release, the operator should complete the signed-in click-through listed in §5 because the E2E suite intentionally does not authenticate with a real Firebase account.
+
+## 2. Scope & method
+
+- Repository visibility: public. Base: `main` at `52cd67c70e30b8c44d7462661a92bf483ac49f88`.
+- Work branch: `security/audit-2026-11-29`.
+- Covered layers: secrets/history, dependencies, authentication, authorization, injection/input handling, web/client, API, logging/privacy, crypto, business logic, CI/CD, containers, infrastructure, and LLM integrations.
+- Containers and infrastructure artefacts were absent from the repository; no LLM integration was found. These layers were recorded as not applicable.
+- Method: three read-only layer reviewers, followed by independent verification and a separate check of the response-projection findings. Findings were traced against source, tests, and middleware before fixing.
+- Tools: Node 24.22.3, npm 11.14.1, TypeScript, ESLint, Vitest, Playwright Chromium, and `npm audit --omit=dev`. `gitleaks`, `trufflehog`, `semgrep`, `osv-scanner`, `trivy`, `actionlint`, and `zizmor` were unavailable. No scanner was installed.
+- History review used a redacted-pattern scan over reachable Git history. No credential candidate was found. This does not substitute for a dedicated secrets scanner.
+- Limitations: external Firebase project settings and deployed proxy/runtime behavior were not inspected. Real sign-in and signed-in UI flows were not automated.
+
+Baseline on the audited main commit: lint passed with one existing `no-explicit-any` warning; typecheck passed; unit tests 75 passed / 1 skipped; PostgreSQL integration 1 passed; E2E 4 passed; build passed; `npm audit --omit=dev` found 0 vulnerabilities.
+
+## 3. Architecture & trust boundaries
+
+The browser sends public and authenticated requests to an Express API. Firebase ID tokens are verified by Firebase Admin; authenticated routes load the corresponding local user and scope private operations to that identity. Route handlers validate inputs and use Drizzle for PostgreSQL access. Public snippet/share responses are shaped separately from stored rows; the client renders snippet text through React and Prism.
+
+```mermaid
+flowchart LR
+  Browser[Browser / React] -->|public or bearer-token request| API[Express API]
+  API -->|verify ID token| Firebase[Firebase Authentication]
+  API -->|Drizzle queries| DB[(PostgreSQL)]
+  DB -->|stored snippets and profile rows| API
+  API -->|public DTOs or caller-scoped DTOs| Browser
+  GitHub[GitHub Actions] -->|lint, tests, build| Repo[Repository]
+```
+
+## 4. Findings
+
+### [MEDIUM] API-002 — Snippet import lacked a batch limit
+
+- Location: `server/routes/snippets.ts`; CWE-400; confidence: confirmed.
+- Evidence: the route accepted any array and performed one storage insert for each valid entry. The JSON parser limited bytes, but not item count.
+- Scenario: an authenticated caller could submit many tiny valid entries within one body and force repeated database writes in one request.
+- Fix: reject imports above 100 entries before starting writes. Regression test verifies rejection and that no entries were inserted.
+- Status: **Fixed** in `da1514efb2918de172e3866bf3d534ff1c52cc66`.
+
+### [LOW] API-001 — Snippet import returned raw database error text
+
+- Location: `server/routes/snippets.ts`; CWE-209; confidence: confirmed.
+- Evidence: the per-item catch copied `err.message` into `failed[].reason`.
+- Scenario: a failing write could return database/driver diagnostics to the authenticated caller.
+- Fix: log the exception server-side and return a fixed `Failed to save snippet` reason. Regression test verifies the response does not contain the simulated database error.
+- Status: **Fixed** in `24b1e27a4f31b2ed307c453670254c07f88c5d40`.
+
+### [LOW] API-003 — Collection and comment responses included unused owner UIDs
+
+- Location: `server/routes/collections.ts`, `server/routes/comments.ts`, `server/routes/helpers.ts`; CWE-200; confidence: confirmed.
+- Evidence: raw collection/comment rows included `userId`, which the client did not read. Public comment reads already use a view with `authorName` instead of `userId`.
+- Scenario: API consumers received a stable internal owner identifier even though the UI only needs collection/comment fields and server-computed access decisions.
+- Fix: add response projections that omit `userId` on collection and comment DTOs. Keep collection/comment resource IDs and timestamps; client actions and display use them. Regression tests verify the projection and that the database still stores the authenticated author.
+- Signed-in profile compatibility: `/api/auth/user` and `/api/auth/me` continue to return the caller's own `id`, `email`, `displayName`, and `photoURL`. Header and Settings read the caller's email; this does not expose another user's record. Only unused user timestamps were removed from those profile responses.
+- Status: **Fixed** in `9c10413a3ea4d170ffd088428e7859ccd1de4d2d`.
+
+### [LOW] WEB-001 — CSP allowed eval-based script execution
+
+- Location: `server/index.ts`; CWE-693; confidence: confirmed.
+- Evidence: `script-src` included `'unsafe-eval'` with no demonstrated production requirement.
+- Scenario: the directive weakened browser protection if a separate script injection or same-origin script compromise occurred; no current XSS sink was established.
+- Fix: remove `'unsafe-eval'`. E2E asserts the delivered CSP excludes it.
+- Status: **Fixed** in `7956b44865a0286edf8681e5bc9370ca834414b6`.
+
+## 5. Route / endpoint access matrix
+
+| Method | Path | Access | Authorization / response notes |
+|---|---|---|---|
+| GET | `/api/test`, `/api/health` | Public | Health failure returns a generic body; details are logged server-side. |
+| POST | `/api/auth/user` | Public + verified Firebase token | Identity is derived from the verified token; response is the caller's own profile. |
+| GET | `/api/auth/me` | Authenticated | Returns the caller's own profile. |
+| GET | `/api/snippets`, `/api/snippets/export` | Authenticated | Queries scoped to the caller. |
+| POST | `/api/snippets`, `/api/snippets/import` | Authenticated | Caller assigned as owner; import batch capped at 100. |
+| GET | `/api/snippets/:id` | Public/optional-auth | Owner or public visibility; otherwise 404. |
+| GET | `/api/snippets/:id/collections` | Authenticated | Snippet visibility checked; membership scoped to caller. |
+| PUT/DELETE | `/api/snippets/:id` | Authenticated + owner | Owner required. |
+| POST | `/api/snippets/:id/favorite`, `/share`, `/publish` | Authenticated + owner | Owner required. |
+| GET | `/api/shared/:shareId`, `/api/shared/:shareId/raw` | Public | Requires matching public snippet; raw response is `text/plain` with `nosniff`. |
+| GET | `/api/public/snippets`, `/api/public/snippets/:id` | Public | Queries require public visibility; snippet DTO omits owner UID and sets server-computed `isOwner`. |
+| GET | `/api/meta`, `/api/languages`, `/api/tags` | Public/optional-auth | Optional token only scopes personalized data. |
+| GET | `/api/collections`, `/api/collections/:id` | Authenticated + owner scope | Collections are scoped to caller; response omits `userId`. |
+| GET | `/api/collections/:id/snippets` | Authenticated + collection owner | Requires collection ownership and filters private snippets by visibility. |
+| POST | `/api/collections` | Authenticated | Owner ID assigned from verified caller; response omits `userId`. |
+| PUT/DELETE | `/api/collections/:id` | Authenticated + owner | Owner required; update cannot change owner ID. |
+| POST/DELETE | `/api/collections/:collectionId/snippets/:snippetId` | Authenticated + owner/visibility | Collection owner required; adding also checks snippet visibility. |
+| GET | `/api/snippets/:snippetId/comments` | Public/optional-auth | Snippet visibility required; comment view uses `authorName`, not UID/email. |
+| POST | `/api/snippets/:snippetId/comments` | Authenticated + visibility | Author ID set from verified caller; response omits `userId`. |
+| PUT/DELETE | `/api/comments/:id` | Authenticated + comment owner | Comment owner required; update changes content only and response omits `userId`. |
+
+### Signed-in click-through checklist
+
+E2E covers signed-out public pages only. The operator should verify these flows with a real account before release:
+
+- Sign in and confirm the account name/email display in Header and Settings; auth responses retain the signed-in user's own `id` and `email`.
+- Create, list, open, rename, and delete a collection; confirm the collection ID and creation date still drive the UI while response JSON omits `userId`.
+- Add/remove a snippet in a collection and confirm only visible snippets appear.
+- Create, edit, and delete a comment; confirm the UI displays `authorName` and `createdAt` and mutation responses omit `userId`.
+- As a second account, confirm another user's private snippets/collections/comments remain inaccessible and ownership controls are driven by `snippet.isOwner`, not a client-side UID comparison.
+- Inspect public snippet and comment responses for owner UID/email fields.
+
+### Client field review (fields changed by API-003)
+
+| Object / field | Client reads checked | Decision |
+|---|---|---|
+| User `id` | `client/src/lib/useAuth.ts` uses the response shape; no component compares `user.id` for ownership. | Retained for the caller's own auth profile and compatibility. |
+| User `email` | `client/src/components/Header.tsx` and `client/src/pages/Settings.tsx`. | Retained for the caller's own profile. |
+| User `createdAt` / `updatedAt` | Searched client source; no profile consumer. | Omitted from auth profile DTO. |
+| Collection `id` | `Collections.tsx`, `AddToCollectionDialog.tsx`, collection actions/navigation. | Retained. |
+| Collection `userId` | Searched client source; no component reads or compares it. | Omitted from collection DTOs. |
+| Collection `createdAt` / `updatedAt` | `createdAt` is rendered in `Collections.tsx`; no direct `updatedAt` consumer. | Both retained to avoid needless API narrowing. |
+| Comment `id` | `CommentSection.tsx` uses it as the render key. | Retained. |
+| Comment `userId` | Searched client source; no component reads it. | Omitted from comment DTOs. |
+| Comment `createdAt` / `updatedAt` | `createdAt` is displayed in `CommentSection.tsx`; no direct `updatedAt` consumer. | Both retained. |
+
+Snippet ownership controls in `SnippetCard.tsx` and `SnippetDrawer.tsx` use the server-computed `snippet.isOwner` flag. No client `user.id`/`snippet.userId` comparison was found.
+
+## 6. Dependency summary
+
+`npm audit --omit=dev` found zero production dependency vulnerabilities. No dependency changes were made in A1. The lockfile uses npm registry sources; no git/tarball dependency source was found.
+
+## 7. Positive observations
+
+- Firebase bearer tokens are verified server-side; caller identity comes from the decoded token.
+- Mutating snippet/collection/comment paths enforce ownership or visibility checks.
+- Snippet views omit `userId` and expose a server-computed `isOwner` flag.
+- Public comment views use display names rather than user IDs.
+- API JSON bodies are limited to 1 MiB; API/auth/write rate limiters are applied.
+- Drizzle query construction uses parameterized expressions; no raw user-built SQL was identified.
+- Helmet supplies CSP and security headers; Actions use full-SHA pins, read-only `contents` permission, and no `pull_request_target`.
+
+## 8. Recommendations beyond this PR
+
+- Add a dedicated secrets scanner in CI after evaluating contributor impact.
+- Keep the signed-in click-through checklist as a release step; current E2E deliberately avoids real Firebase authentication.
+- Re-evaluate CSP directives when Firebase SDK requirements change; keep `unsafe-eval` absent unless an evidenced production requirement appears.
+
+## 9. Out-of-scope observations
+
+External Firebase project configuration and deployed reverse-proxy behavior were not examined. No production data or runtime configuration was accessed.
+
+## Appendix A — Rejected findings
+
+None.
+
+## Appendix B — Raw tool output summary
+
+- `npm audit --omit=dev`: 0 vulnerabilities.
+- Baseline tests: unit 75 passed / 1 skipped; integration 1 passed; E2E 4 passed.
+- After A1 fixes: unit 78 passed / 1 skipped; integration 1 passed; E2E 4 passed; lint and typecheck passed; build passed.
+- Lint warning unchanged: `client/src/lib/queryClient.ts` has an existing `no-explicit-any` warning.
+- Dedicated scanners unavailable: `gitleaks`, `trufflehog`, `semgrep`, `osv-scanner`, `trivy`, `actionlint`, `zizmor`.
