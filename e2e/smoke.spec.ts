@@ -125,6 +125,10 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
   test("public library meets WCAG 2.1 A/AA in both themes", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("theme", "light"));
     await page.goto("/", { waitUntil: "networkidle" });
+    // Axe must sample settled theme colors, not intermediate colors during CSS transitions.
+    await page.addStyleTag({
+      content: "*, *::before, *::after { animation: none !important; transition: none !important; }",
+    });
     const toggle = page.getByRole("button", { name: "Toggle theme" });
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
