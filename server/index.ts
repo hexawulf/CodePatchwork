@@ -65,6 +65,7 @@ app.use(
         scriptSrc: [
           "'self'",
           "'unsafe-inline'",
+          "'unsafe-eval'",
           "https://www.gstatic.com",
           "https://apis.google.com",
           "https://*.firebaseio.com",
