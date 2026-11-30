@@ -2,17 +2,17 @@
 
 ## 1. Executive summary
 
-Overall risk: **Low after fixes**. A full source review covered the Express API, React rendering, PostgreSQL/Drizzle storage, authentication and ownership checks, dependencies, and GitHub Actions. Four findings were confirmed: one medium and three low. All four are fixed in separate commits with regression coverage. No committed credential candidate was identified by manual history review; dedicated secrets scanners were unavailable.
+Overall risk: **Low, with WEB-001 deferred**. A full source review covered the Express API, React rendering, PostgreSQL/Drizzle storage, authentication and ownership checks, dependencies, and GitHub Actions. Four findings were confirmed: one medium and three low. Three are fixed with regression coverage; WEB-001 remains deferred pending a reproducible production sign-in CSP trace. No committed credential candidate was identified by manual history review; dedicated secrets scanners were unavailable.
 
 | Severity | Found | Confirmed | Fixed | Deferred | Rejected |
 |---|---:|---:|---:|---:|---:|
 | Critical | 0 | 0 | 0 | 0 | 0 |
 | High | 0 | 0 | 0 | 0 | 0 |
 | Medium | 1 | 1 | 1 | 0 | 0 |
-| Low | 3 | 3 | 3 | 0 | 0 |
+| Low | 3 | 3 | 2 | 1 | 0 |
 | Info | 0 | 0 | 0 | 0 | 0 |
 
-Top risks addressed: unbounded import batches increased database work; one import error path returned raw database diagnostics; response DTOs included owner UID fields the client did not use; and the CSP allowed `eval` without a demonstrated need.
+Top risks addressed: unbounded import batches increased database work; one import error path returned raw database diagnostics; response DTOs included owner UID fields the client did not use. The CSP finding is deferred while the production Google sign-in violation is investigated.
 
 **Manual action required before release:** complete the signed-in click-through listed in §5. The E2E suite intentionally does not authenticate with a real Firebase account.
 
@@ -75,8 +75,9 @@ flowchart LR
 - Location: `server/index.ts`; CWE-693; confidence: confirmed.
 - Evidence: `script-src` included `'unsafe-eval'` with no demonstrated production requirement.
 - Scenario: the directive weakened browser protection if a separate script injection or same-origin script compromise occurred; no current XSS sink was established.
-- Fix: remove `'unsafe-eval'`. E2E asserts the delivered CSP excludes it.
-- Status: **Fixed** in `7956b44865a0286edf8681e5bc9370ca834414b6`.
+- Follow-up evidence: after v3.0.0 was briefly deployed, the production Google sign-in probe recorded one `connect-src` violation and console errors. The raw `SecurityPolicyViolationEvent` fields (`blockedURI`, `sourceFile`, and `lineNumber`) and unredacted console messages were not saved, so the endpoint and source location cannot be stated. The operator reports that the same check on v2.1.3 had zero violations and zero console errors. A scratch clone at `4fc7c41` was built with CI dummy Firebase config and tested on loopback: three consecutive sign-in clicks produced zero CSP events; each received Firebase's expected invalid-key 400 response, so this did not identify the production source. The v2.1.3-to-v3.0.0 CSP diff only removed `'unsafe-eval'`; `connect-src` did not change. The cause is therefore unresolved.
+- Interim action: restore `'unsafe-eval'` in 3.0.1 under the operator's fallback instruction. A new E2E test records main-page `securitypolicyviolation` events during a Google sign-in click. Do not treat this as a permanent resolution; repeat the three-run production check before declaring the deployment good.
+- Status: **Deferred** in 3.0.1 pending an unredacted production trace and root-cause confirmation.
 
 ## 5. Route / endpoint access matrix
 

@@ -4,6 +4,14 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] — 2026-11-30
+
+### Security
+- Deferred WEB-001 after a production Google sign-in CSP violation could not be reproduced in three scratch runs with CI dummy Firebase config. Restored `'unsafe-eval'` pending a trace that identifies the blocked endpoint and source. See the [security audit follow-up](docs/security/SECURITY_AUDIT_2026-11-30.md).
+
+### Tests
+- Added a Playwright check that clicks Google sign-in and asserts the main page receives no `securitypolicyviolation` events.
+
 ## [3.0.0] — 2026-11-30
 
 ### Security

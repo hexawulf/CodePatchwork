@@ -1,13 +1,21 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+type CspViolation = {
+  effectiveDirective: string;
+  blockedURI: string;
+  sourceFile: string;
+  lineNumber: number;
+};
+type CspWindow = Window & { __cspViolations: CspViolation[] };
+
 test.describe("CodePatchwork 2.0 E2E smoke", () => {
   test("health, public API, and meta endpoints respond cleanly", async ({ request }) => {
     const home = await request.get("/");
     expect(home.status()).toBe(200);
     const csp = home.headers()["content-security-policy"];
     expect(csp).toContain("default-src 'self'");
-    expect(csp).not.toContain("'unsafe-eval'");
+    expect(csp).toContain("'unsafe-eval'");
 
     const health = await request.get("/api/health");
     expect(health.status()).toBe(200);
@@ -87,6 +95,31 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
 
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
+  });
+
+  test("Google sign-in click triggers no CSP violations on the main page", async ({ page }) => {
+    await page.addInitScript(() => {
+      const cspWindow = window as CspWindow;
+      cspWindow.__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (event) => {
+        cspWindow.__cspViolations.push({
+          effectiveDirective: event.effectiveDirective,
+          blockedURI: event.blockedURI,
+          sourceFile: event.sourceFile,
+          lineNumber: event.lineNumber,
+        });
+      });
+    });
+
+    await page.goto("/", { waitUntil: "networkidle" });
+    const popupPromise = page.waitForEvent("popup", { timeout: 5000 }).catch(() => null);
+    await page.getByRole("button", { name: /sign in with google/i }).click();
+    const popup = await popupPromise;
+    await page.waitForTimeout(1500);
+
+    const violations = await page.evaluate(() => (window as CspWindow).__cspViolations);
+    if (popup) await popup.close().catch(() => {});
+    expect(violations, JSON.stringify(violations, null, 2)).toEqual([]);
   });
 
   test("public library meets WCAG 2.1 A/AA in both themes", async ({ page }) => {
