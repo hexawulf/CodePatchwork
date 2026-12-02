@@ -11,7 +11,7 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 **Try it without signing in:** [https://codepatchwork.com/demo](https://codepatchwork.com/demo) opens the full library on sample data. It is read-only, runs entirely in your browser and makes no API calls.
 
-![CodePatchwork 3.0 Library (Dark Mode)](docs/screenshots/library-dark.png)
+![CodePatchwork 3.1 snippet library in light mode](docs/screenshots/library-light.png)
 
 ## Release history
 
@@ -19,29 +19,26 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 - [3.0.1 — 2026-11-30](CHANGELOG.md#301--2026-11-30)
 - [3.0.0 — 2026-11-30](CHANGELOG.md#300--2026-11-30)
 
-## Screenshots
+## ScLight mode, CodePatchwork 3.1.0, taken from the read-only [demo](https://codepatchwork.com/demo).
 
 <table>
   <tr>
     <td width="50%">
       <strong>Snippet Inspector Drawer</strong><br/>
-      <img src="docs/screenshots/snippet-drawer.png" alt="Snippet Inspector Drawer with line numbers and actions" />
+      <img src="docs/screenshots/snippet-drawer.png" alt="Snippet Inspector Drawer with line numbers, copy, Markdown and download actions, collections and comments" />
     </td>
     <td width="50%">
       <strong>Command Palette (<code>⌘K</code> / <code>Ctrl+K</code>)</strong><br/>
-      <img src="docs/screenshots/command-palette.png" alt="Keyboard Command Palette" />
+      <img src="docs/screenshots/command-palette.png" alt="Command palette with actions and snippet search" />
     </td>
   </tr>
   <tr>
-    <td width="50%">
-      <strong>Light Mode</strong><br/>
-      <img src="docs/screenshots/library-light.png" alt="CodePatchwork 3.0 Library in Light Mode" />
-    </td>
-    <td width="50%">
-      <strong>Dark Mode</strong><br/>
-      <img src="docs/screenshots/library-dark.png" alt="CodePatchwork 3.0 Library in Dark Mode" />
+    <td colspan="2">
+      <strong>Collections</strong><br/>
+      <img src="docs/screenshots/collection-detail.png" alt="A collection of four frontend snippets with export to JSON" />
     </td>
   </tr>
+</table>r>
 </table>
 
 ## Features (v3.0)
