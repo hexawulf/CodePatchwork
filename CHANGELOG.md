@@ -4,6 +4,11 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- CI has a new `secrets` job that scans the full Git history with gitleaks 8.30.1 (pinned by version and SHA-256, no third-party action). It fails on any new finding. Two findings from June 2025 (a database password and a session secret in an old `ecosystem.config.cjs`, removed one commit later) are listed in `.gitleaksignore`; rotate those credentials if they were ever real. The job is not a required status check yet.
+
 ## [3.0.1] — 2026-11-30
 
 ### Security

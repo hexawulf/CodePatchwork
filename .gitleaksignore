@@ -1,0 +1,7 @@
+# gitleaks fingerprints (commit:file:rule:line) of findings that are already in public history.
+# Both come from commit cc94751 (2025-06-23), where ecosystem.config.cjs briefly held a database
+# password and a session secret; the next commit (5cae514) removed them. History is not rewritten,
+# so these are ignored here and the credentials must be treated as rotated by the operator.
+# Never add a fingerprint for a finding in the current tree.
+cc947516e29ed72c40d2cfa773a02f4242ddd5e0:ecosystem.config.cjs:generic-api-key:13
+cc947516e29ed72c40d2cfa773a02f4242ddd5e0:ecosystem.config.cjs:generic-api-key:16
