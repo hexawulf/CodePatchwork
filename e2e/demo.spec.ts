@@ -130,4 +130,22 @@ test.describe("No-login demo (/demo)", () => {
     );
     expect(overflow).toBeLessThanOrEqual(2);
   });
+
+  test("keeps the header actions on screen at 390px", async ({ page }) => {
+    // The layout clips with overflow-hidden, so scrollWidth cannot see a pushed-out control.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/demo", { waitUntil: "networkidle" });
+    for (const name of ["Account menu", "New Snippet", "Toggle menu"]) {
+      const box = await page.getByRole("button", { name }).first().boundingBox();
+      expect(box, `${name} is rendered`).not.toBeNull();
+      expect(box!.x, `${name} left edge`).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width, `${name} right edge`).toBeLessThanOrEqual(390);
+      expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(24);
+    }
+    // The icon-only buttons of this layout need accessible names too.
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+  });
 });
