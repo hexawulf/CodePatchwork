@@ -74,7 +74,13 @@ export default function Header({
         <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground">
           CP
         </span>
-        <span className="font-semibold tracking-tight text-foreground">CodePatchwork</span>
+        {/* The signed-in header also holds search, New Snippet and the account menu; on phones the
+            name is dropped so those controls stay on screen. */}
+        <span
+          className={`font-semibold tracking-tight text-foreground ${isPublicView ? "" : "hidden sm:inline"}`}
+        >
+          CodePatchwork
+        </span>
       </div>
 
       {/* Center: Single unified search + Command Palette trigger */}
@@ -151,7 +157,7 @@ export default function Header({
         )}
 
         {isAuthenticated && !isPublicView && (
-          <Button size="sm" onClick={openCreateEditor} className="h-9 gap-1.5 font-medium">
+          <Button size="sm" onClick={openCreateEditor} aria-label="New snippet" className="h-9 gap-1.5 font-medium">
             <Plus className="h-4 w-4" />
             <span className="hidden sm:inline">New Snippet</span>
           </Button>

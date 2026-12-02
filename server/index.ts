@@ -5,10 +5,10 @@ import fs from "fs";
 import path from "path";
 import { initializeApp, cert } from "firebase-admin/app";
 import express, { Request, Response, NextFunction } from "express";
-import helmet from "helmet";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic } from "./vite";
 import { apiLimiter, authLimiter, writeLimiter } from "./middleware/rateLimit";
+import { CSP_REPORT_PATH, createCspReportRouter, installSecurityHeaders } from "./middleware/csp";
 import logger from "./logger";
 
 if (process.env.NODE_ENV === "production") {
@@ -42,51 +42,18 @@ if (credentialsEnv) {
 const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
+// CSP violation reports have their own tiny body limit and rate limit, so they are mounted
+// before the global JSON parser and the /api limiters.
+app.use(CSP_REPORT_PATH, createCspReportRouter());
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false }));
 
-/* ── 3. Helmet security headers ───────────────────────────────── */
-const frameSrc = [
-  "https://accounts.google.com",
-  "https://*.firebaseapp.com",
-  ...(process.env.VITE_FIREBASE_AUTH_DOMAIN
-    ? [`https://${process.env.VITE_FIREBASE_AUTH_DOMAIN}`]
-    : []),
-];
-
-app.use(
-  helmet({
-    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
-    crossOriginOpenerPolicy: { policy: "unsafe-none" },
-    crossOriginEmbedderPolicy: false,
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: [
-          "'self'",
-          "'unsafe-inline'",
-          "'unsafe-eval'",
-          "https://www.gstatic.com",
-          "https://apis.google.com",
-          "https://*.firebaseio.com",
-          "https://*.firebaseapp.com",
-        ],
-        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-        fontSrc: ["'self'", "https://fonts.gstatic.com"],
-        connectSrc: [
-          "'self'",
-          "https://identitytoolkit.googleapis.com",
-          "https://securetoken.googleapis.com",
-          "https://www.googleapis.com",
-          "https://*.firebaseio.com",
-          "https://*.firebaseapp.com",
-        ],
-        frameSrc,
-        imgSrc: ["'self'", "data:", "https://*.googleusercontent.com"],
-      },
-    },
-  }),
-);
+/* ── 3. Helmet security headers (enforcing CSP + report-only WEB-001 probe) ── */
+installSecurityHeaders(app, {
+  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
+  // CSP_REPORT_ONLY=off is the rollback switch for the report-only policy.
+  reportOnly: process.env.CSP_REPORT_ONLY !== "off",
+});
 
 /* ── 4. Ensure API responses are always JSON + rate limiting ──── */
 app.use("/api", (_req, res, next) => {

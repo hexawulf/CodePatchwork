@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 type CspViolation = {
   effectiveDirective: string;
@@ -17,6 +19,22 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("'unsafe-eval'");
 
+    // WEB-001 evidence: a report-only policy without 'unsafe-eval' runs next to the enforcing one.
+    const reportOnly = home.headers()["content-security-policy-report-only"];
+    expect(reportOnly).toContain("default-src 'self'");
+    expect(reportOnly).not.toContain("unsafe-eval");
+    expect(reportOnly).toContain("report-uri /api/csp-report");
+    // Live runs stay read-only: only post a sample report to a local server.
+    const baseUrl = process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
+    if (new URL(baseUrl).hostname === "127.0.0.1") {
+      const report = await request.post("/api/csp-report", {
+        headers: { "content-type": "application/csp-report" },
+        data: JSON.stringify({
+          "csp-report": { "effective-directive": "script-src", "blocked-uri": "eval" },
+        }),
+      });
+      expect(report.status()).toBe(204);
+    }
     const health = await request.get("/api/health");
     expect(health.status()).toBe(200);
     const healthBody = await health.json();
@@ -91,6 +109,11 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     // Open About modal without exposing developer contact details in test output.
     await page.getByRole("button", { name: "About CodePatchwork" }).click();
     await expect(page.getByRole("heading", { name: "Developer" })).toBeVisible();
+    // The version comes from package.json at build time, so it cannot drift from the release.
+    const { version } = JSON.parse(readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")) as {
+      version: string;
+    };
+    await expect(page.getByRole("dialog")).toContainText(`CodePatchwork v${version}`);
     await page.keyboard.press("Escape");
 
     expect(pageErrors).toEqual([]);

@@ -46,7 +46,7 @@ server/
 ├── index.ts         # Server entry point (Express app, Helmet CSP, rate limiting, Vite/static)
 ├── routes.ts        # Param validation, /api/health, and modular route registration
 ├── routes/          # auth.ts, snippets.ts, collections.ts, comments.ts, helpers.ts
-├── middleware/      # auth.ts (Firebase token verification), rateLimit.ts
+├── middleware/      # auth.ts (Firebase token verification), rateLimit.ts, csp.ts (CSP headers + /api/csp-report)
 ├── storage.ts       # Database operations (implements IStorage)
 ├── db.ts            # PostgreSQL connection pool
 ├── logger.ts        # Winston logger configuration (LOG_DIR configurable)

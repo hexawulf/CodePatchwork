@@ -4,7 +4,6 @@ import fs from "fs";
 import path from "path";
 import { createServer as createViteServer, createLogger } from "vite";
 import { type Server } from "http";
-import viteConfig from "../vite.config";
 import { storage } from "./storage";
 
 const viteLogger = createLogger();
@@ -72,6 +71,9 @@ export function injectShareMeta(html: string, title: string, description: string
 }
 
 export async function setupVite(app: Express, server: Server) {
+  // Loaded lazily: vite.config.ts reads package.json and CHANGELOG.md, which only exist in a
+  // source checkout (development), not next to the production bundle in dist/.
+  const { default: viteConfig } = await import("../vite.config");
   const vite = await createViteServer({
     ...viteConfig,
     configFile: false,

@@ -182,7 +182,7 @@ export default function Home() {
 
           {/* Visibility Filter */}
           <Select value={visibility} onValueChange={(v) => setVisibility(v as VisibilityFilter)}>
-            <SelectTrigger className="h-9 w-[125px] bg-card text-xs">
+            <SelectTrigger aria-label="Filter by visibility" className="h-9 w-[125px] bg-card text-xs">
               <SelectValue placeholder="Visibility" />
             </SelectTrigger>
             <SelectContent>
@@ -197,6 +197,8 @@ export default function Home() {
             variant={favoritesOnly ? "default" : "outline"}
             size="sm"
             onClick={() => setFavoritesOnly(!favoritesOnly)}
+            aria-label="Favorites only"
+            aria-pressed={favoritesOnly}
             className="h-9 gap-1.5"
           >
             <Star className="h-3.5 w-3.5" fill={favoritesOnly ? "currentColor" : "none"} />
@@ -205,7 +207,7 @@ export default function Home() {
 
           {/* Sort */}
           <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrder)}>
-            <SelectTrigger className="h-9 w-[155px] bg-card text-xs">
+            <SelectTrigger aria-label="Sort snippets" className="h-9 w-[155px] bg-card text-xs">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>

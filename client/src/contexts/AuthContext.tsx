@@ -11,6 +11,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** Lets the signed-out /demo workspace supply a fake signed-in user. */
+export const DemoAuthProvider = AuthContext.Provider;
+export type { AuthContextType };
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useAuth();
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
