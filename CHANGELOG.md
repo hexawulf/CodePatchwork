@@ -4,6 +4,11 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- WEB-001 evidence collection: every response now also carries a `Content-Security-Policy-Report-Only` header that is the enforcing policy minus `'unsafe-eval'`, plus a `Reporting-Endpoints` header. Browsers post violations to the new `POST /api/csp-report` endpoint (own rate limit of 30 per minute per IP, 8 kB body limit, logs only directive, blocked URL without query, source file and line, never cookies, tokens or query strings). The enforcing policy is byte-identical to 3.0.1 and still allows `'unsafe-eval'`. Set `CSP_REPORT_ONLY=off` to disable the report-only policy. See the [audit follow-up](docs/security/SECURITY_AUDIT_2026-11-30.md#follow-up-2026-12-02-web-001-evidence-collection).
+
 ## [3.0.1] — 2026-11-30
 
 ### Security
