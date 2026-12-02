@@ -166,3 +166,22 @@ None.
 - After A1 fixes: unit 78 passed / 1 skipped; integration 1 passed; E2E 4 passed; lint and typecheck passed; build passed.
 - Lint warning unchanged: `client/src/lib/queryClient.ts` has an existing `no-explicit-any` warning.
 - Dedicated scanners unavailable: `gitleaks`, `trufflehog`, `semgrep`, `osv-scanner`, `trivy`, `actionlint`, `zizmor`.
+
+## Follow-up 2026-12-02: WEB-001 evidence collection
+
+Status of WEB-001 stays **Deferred**. `'unsafe-eval'` is still in the enforcing policy; nothing about enforcement changed.
+
+What was added (branch `sec/csp-report-only`):
+
+- A `Content-Security-Policy-Report-Only` header: the enforcing policy without `'unsafe-eval'` and without `upgrade-insecure-requests` (report-only policies ignore it). Every other directive is identical, so a report can only come from the missing eval permission. Tests assert this.
+- `Reporting-Endpoints: csp-endpoint="/api/csp-report"`, `report-uri` and `report-to` on the report-only policy.
+- `POST /api/csp-report`: 30 requests per minute per IP, 8 kB body limit, accepts `application/csp-report`, `application/reports+json` and `application/json`. It logs the effective directive, the violated directive name, the blocked URL, document URL and source file reduced to origin and path (no query, fragment or credentials; `/shared/<id>` is masked), line and column numbers, and the disposition. It does not log cookies, headers, tokens, user agents or script samples.
+- Rollback: set `CSP_REPORT_ONLY=off` and restart, or revert the change.
+
+Code and build findings (bundle `dist/public/assets/*.js` at 3.0.1): no `eval(`, `new Function(` or string `setTimeout` in application or vendor chunks. The Firebase popup flow loads Google's gapi script from `apis.google.com`; that script and the scripts it loads are the main suspects for an eval requirement. The v2.1.3 to v3.0.0 diff changed only `script-src`, so the single production `connect-src` violation was probably a follow-on effect of a blocked eval. This is still a hypothesis.
+
+Decision rule for enforcing: collect at least 7 days of production reports, including at least three real Google sign-ins on two browsers. If no report has an effective directive of `script-src` or `script-src-elem` with blocked URL `eval`, remove `'unsafe-eval'` from the enforcing policy and keep the report-only policy for another week. If a report names a source file, that script is the dependency; keep `'unsafe-eval'` and document it.
+
+## Follow-up 2026-12-02: verification of the report path
+
+A local Chromium (159) with the exact production headers delivered a `report-to` eval report to `/api/csp-report` within about a minute; the log line contained only the whitelisted fields.
