@@ -5,6 +5,7 @@ import type { InsertSnippet } from "@shared/schema";
 import type { SnippetView as Snippet } from "@shared/types";
 import type { VisibilityFilter } from "@/hooks/useSnippets";
 import { useToast } from "@/hooks/use-toast";
+import { DEMO_READ_ONLY_MESSAGE, isDemoMode } from "@/demo/demoMode";
 
 interface SnippetContextType {
   // Unified library filter state
@@ -238,14 +239,25 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
   });
 
   const openCreateEditor = useCallback(() => {
+    if (isDemoMode()) {
+      toast({ title: "Demo", description: DEMO_READ_ONLY_MESSAGE, variant: "destructive" });
+      return;
+    }
     setEditingSnippet(null);
     setIsEditorOpen(true);
-  }, []);
+  }, [toast]);
 
-  const openEditEditor = useCallback((snippet: Snippet) => {
-    setEditingSnippet(snippet);
-    setIsEditorOpen(true);
-  }, []);
+  const openEditEditor = useCallback(
+    (snippet: Snippet) => {
+      if (isDemoMode()) {
+        toast({ title: "Demo", description: DEMO_READ_ONLY_MESSAGE, variant: "destructive" });
+        return;
+      }
+      setEditingSnippet(snippet);
+      setIsEditorOpen(true);
+    },
+    [toast],
+  );
 
   const closeEditor = useCallback(() => {
     setIsEditorOpen(false);

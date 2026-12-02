@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Sparkles } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
@@ -85,9 +86,12 @@ export default function PublicHome() {
         <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground sm:text-base">
           Collect, syntax-highlight, organize into collections, and share clean snippets in seconds.
         </p>
-        <div className="mt-4 flex items-center justify-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
           <Button size="default" onClick={() => signIn()} className="font-medium">
             Sign in with Google
+          </Button>
+          <Button size="default" variant="outline" asChild className="font-medium">
+            <Link href="/demo">Try the demo, no sign-in</Link>
           </Button>
         </div>
       </section>

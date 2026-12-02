@@ -1,5 +1,6 @@
 import { QueryClient, type QueryFunction, type QueryKey } from "@tanstack/react-query";
 import { auth } from "@/lib/firebase";
+import { isDemoMode } from "@/demo/demoMode";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -60,6 +61,13 @@ export async function apiRequest<T = any>(
   data?: unknown,
   options: ApiRequestOptions = {},
 ): Promise<T> {
+  if (isDemoMode()) {
+    // The signed-out /demo workspace never calls the network: reads come from synthetic
+    // fixtures and every write is refused. Loaded on demand to keep it out of the main bundle.
+    const { demoRequest } = await import("@/demo/demoApi");
+    return (await demoRequest(method, url, data)) as T;
+  }
+
   const token = await getAuthToken();
 
   const headers: Record<string, string> = {};
