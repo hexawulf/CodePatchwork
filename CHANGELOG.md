@@ -4,6 +4,11 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Accessibility (WCAG 2.1 AA) in the signed-in library, found by an axe run over the new demo workspace: the Visibility and Sort selects had no accessible name, and the dimmed count on the active sidebar row had a contrast ratio of 2.83:1 (needs 4.5:1). Counts are now dimmed only on inactive rows. Colours and the teal theme are unchanged.
+
 ## [3.0.1] — 2026-11-30
 
 ### Security

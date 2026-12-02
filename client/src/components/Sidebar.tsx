@@ -81,6 +81,10 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
         : "text-muted-foreground hover:bg-muted hover:text-foreground",
     );
 
+  // Counts are dimmed only on inactive rows: on the active row (text-primary on a tinted
+  // background) any dimming drops below the WCAG AA contrast ratio.
+  const countCls = (active: boolean, size = "text-xs") => cn(size, !active && "opacity-70");
+
   return (
     <aside className={cn("flex flex-col bg-card", className)}>
       {/* Brand header */}
@@ -118,7 +122,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
               All Snippets
             </span>
             {meta && (
-              <span className="text-xs opacity-70">{meta.counts.total}</span>
+              <span className={countCls(isAllActive)}>{meta.counts.total}</span>
             )}
           </button>
 
@@ -128,7 +132,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
               Favorites
             </span>
             {meta && (
-              <span className="text-xs opacity-70">{meta.counts.favorites}</span>
+              <span className={countCls(isFavActive)}>{meta.counts.favorites}</span>
             )}
           </button>
 
@@ -138,7 +142,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
               Public
             </span>
             {meta && (
-              <span className="text-xs opacity-70">{meta.counts.public}</span>
+              <span className={countCls(isPubActive)}>{meta.counts.public}</span>
             )}
           </button>
 
@@ -149,7 +153,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
                 Collections
               </span>
               {meta && (
-                <span className="text-xs opacity-70">{meta.counts.collections}</span>
+                <span className={countCls(location.startsWith("/collections"))}>{meta.counts.collections}</span>
               )}
             </div>
           </Link>
@@ -186,7 +190,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
                         />
                         <span className="truncate">{name}</span>
                       </span>
-                      <span className="text-[11px] opacity-65">{count}</span>
+                      <span className={countCls(active, "text-[11px]")}>{count}</span>
                     </button>
                   </li>
                 );
@@ -229,7 +233,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
                     )}
                   >
                     #{name}
-                    <span className="opacity-70">{count}</span>
+                    <span className={cn(!active && "opacity-70")}>{count}</span>
                   </button>
                 );
               })}
