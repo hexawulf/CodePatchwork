@@ -14,6 +14,17 @@ interface AboutModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** "2026-11-30" -> "November 30, 2026" (UTC, so the date does not shift with the viewer's zone). */
+function formatReleaseDate(iso: string): string {
+  if (!iso) return "";
+  const date = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+const releaseDate = formatReleaseDate(__APP_RELEASE_DATE__);
+
 export default function AboutModal({ open, onOpenChange }: AboutModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -28,9 +39,11 @@ export default function AboutModal({ open, onOpenChange }: AboutModalProps) {
         <section className="space-y-5 py-3 text-sm">
           <Fragment>
             <h2 className="text-xl font-semibold text-center text-primary">
-              CodePatchwork v3.0.1
+              CodePatchwork v{__APP_VERSION__}
             </h2>
-            <p className="text-center text-muted-foreground">Released November 30, 2026</p>
+            {releaseDate && (
+              <p className="text-center text-muted-foreground">Released {releaseDate}</p>
+            )}
           </Fragment>
 
           <Fragment>

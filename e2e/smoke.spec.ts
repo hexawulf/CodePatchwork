@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 type CspViolation = {
   effectiveDirective: string;
@@ -107,6 +109,11 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     // Open About modal without exposing developer contact details in test output.
     await page.getByRole("button", { name: "About CodePatchwork" }).click();
     await expect(page.getByRole("heading", { name: "Developer" })).toBeVisible();
+    // The version comes from package.json at build time, so it cannot drift from the release.
+    const { version } = JSON.parse(readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")) as {
+      version: string;
+    };
+    await expect(page.getByRole("dialog")).toContainText(`CodePatchwork v${version}`);
     await page.keyboard.press("Escape");
 
     expect(pageErrors).toEqual([]);

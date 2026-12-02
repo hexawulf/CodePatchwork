@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - WEB-001 evidence collection: every response now also carries a `Content-Security-Policy-Report-Only` header that is the enforcing policy minus `'unsafe-eval'`, plus a `Reporting-Endpoints` header. Browsers post violations to the new `POST /api/csp-report` endpoint (own rate limit of 30 per minute per IP, 8 kB body limit, logs only directive, blocked URL without query, source file and line, never cookies, tokens or query strings). The enforcing policy is byte-identical to 3.0.1 and still allows `'unsafe-eval'`. Set `CSP_REPORT_ONLY=off` to disable the report-only policy. See the [audit follow-up](docs/security/SECURITY_AUDIT_2026-11-30.md#follow-up-2026-12-02-web-001-evidence-collection).
 - `SECURITY.md` now lists `3.x` as the supported line (it still said `2.x`), with a test that keeps the table in step with `package.json`.
+### Fixed
+- The About modal took its version and release date from hard-coded strings. Both now come from `package.json` and the matching CHANGELOG heading at build time, and a test checks that `package.json`, the CHANGELOG and the README badge name the same version. `vite.config.ts` is now loaded only by the development server, so the production bundle never reads it.
 
 ## [3.0.1] — 2026-11-30
 
