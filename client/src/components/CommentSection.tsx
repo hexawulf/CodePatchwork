@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { isDemoMode } from "@/demo/demoMode";
 import type { CommentView } from "@shared/types";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -88,7 +89,7 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
         </h3>
       </div>
 
-      {isAuthenticated ? (
+      {isAuthenticated && !isDemoMode() ? (
         <form onSubmit={handleSubmitComment} className="mb-5">
           <Textarea
             value={newComment}

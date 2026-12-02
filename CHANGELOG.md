@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - The About modal took its version and release date from hard-coded strings. Both now come from `package.json` and the matching CHANGELOG heading at build time, and a test checks that `package.json`, the CHANGELOG and the README badge name the same version. `vite.config.ts` is now loaded only by the development server, so the production bundle never reads it.
 - CI has a new `secrets` job that scans the full Git history with gitleaks 8.30.1 (pinned by version and SHA-256, no third-party action). It fails on any new finding. Two findings from June 2025 (a database password and a session secret in an old `ecosystem.config.cjs`, removed one commit later) are listed in `.gitleaksignore`; rotate those credentials if they were ever real. The job is not a required status check yet.
+### Added
+- No-login demo at `/demo`: the real library workspace (facets, inspector drawer, command palette, collections, settings, comments) on 13 synthetic snippets. It is read-only and runs entirely in the browser: an in-memory stand-in for the API answers the read calls and refuses every write with a clear message, it has its own query cache, and it makes no network request. No auth bypass and no server change. Linked from the public home and the sitemap, covered by Playwright tests including an axe scan in both themes.
+
 ### Fixed
 - Accessibility (WCAG 2.1 AA) in the signed-in library, found by an axe run over the new demo workspace: the Visibility and Sort selects had no accessible name, and the dimmed count on the active sidebar row had a contrast ratio of 2.83:1 (needs 4.5:1). Counts are now dimmed only on inactive rows. Colours and the teal theme are unchanged.
 

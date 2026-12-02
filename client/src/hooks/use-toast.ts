@@ -4,6 +4,7 @@ import type {
   ToastActionElement,
   ToastProps,
 } from "@/components/ui/toast"
+import { DEMO_READ_ONLY_MESSAGE, isDemoMode } from "@/demo/demoMode"
 
 const TOAST_LIMIT = 1
 const TOAST_REMOVE_DELAY = 1000000
@@ -138,6 +139,16 @@ function dispatch(action: Action) {
 type Toast = Omit<ToasterToast, "id">
 
 function toast({ ...props }: Toast) {
+  // In the signed-out demo every write fails with the same message. Say that plainly
+  // instead of showing "Error creating snippet" style titles.
+  if (isDemoMode() && props.description === DEMO_READ_ONLY_MESSAGE) {
+    props = {
+      ...props,
+      title: "Demo is read-only",
+      description: "Sign in with Google to create and save your own snippets.",
+      variant: "default",
+    }
+  }
   const id = genId()
 
   const update = (props: ToasterToast) =>

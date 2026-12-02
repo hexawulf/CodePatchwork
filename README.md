@@ -9,6 +9,8 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 **Live instance:** [https://codepatchwork.com](https://codepatchwork.com)
 
+**Try it without signing in:** [https://codepatchwork.com/demo](https://codepatchwork.com/demo) opens the full library on sample data. It is read-only, runs entirely in your browser and makes no API calls.
+
 ![CodePatchwork 3.0 Library (Dark Mode)](docs/screenshots/library-dark.png)
 
 ## Release history
