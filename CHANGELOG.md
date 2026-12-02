@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - No-login demo at `/demo`: the real library workspace (facets, inspector drawer, command palette, collections, settings, comments) on 13 synthetic snippets. It is read-only and runs entirely in the browser: an in-memory stand-in for the API answers the read calls and refuses every write with a clear message, it has its own query cache, and it makes no network request. No auth bypass and no server change. Linked from the public home and the sitemap, covered by Playwright tests including an axe scan in both themes.
 
 ### Fixed
+- Signed-in header on phones (390px): the brand name pushed the New Snippet button and the account menu 63 px past the right edge, where the clipped layout hid them. The name is now dropped below the `sm` breakpoint in the signed-in header, so search, New Snippet and the account menu stay on screen. The icon-only New Snippet and Favorites buttons now have accessible names. Covered by a Playwright position check and an axe scan at 390px.
 - Accessibility (WCAG 2.1 AA) in the signed-in library, found by an axe run over the new demo workspace: the Visibility and Sort selects had no accessible name, and the dimmed count on the active sidebar row had a contrast ratio of 2.83:1 (needs 4.5:1). Counts are now dimmed only on inactive rows. Colours and the teal theme are unchanged.
 
 ## [3.0.1] — 2026-11-30

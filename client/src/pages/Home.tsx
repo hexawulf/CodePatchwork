@@ -197,6 +197,8 @@ export default function Home() {
             variant={favoritesOnly ? "default" : "outline"}
             size="sm"
             onClick={() => setFavoritesOnly(!favoritesOnly)}
+            aria-label="Favorites only"
+            aria-pressed={favoritesOnly}
             className="h-9 gap-1.5"
           >
             <Star className="h-3.5 w-3.5" fill={favoritesOnly ? "currentColor" : "none"} />
