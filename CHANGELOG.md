@@ -4,6 +4,11 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- `SECURITY.md` now lists `3.x` as the supported line (it still said `2.x`), with a test that keeps the table in step with `package.json`.
+
 ## [3.0.1] — 2026-11-30
 
 ### Security
