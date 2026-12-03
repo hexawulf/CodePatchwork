@@ -176,7 +176,7 @@ vi.mock("../storage", () => {
 });
 
 import { registerRoutes } from "../routes";
-import { htmlForPath, injectShareMeta, pathnameFromOriginalUrl, setCanonical } from "../vite";
+import { htmlForPath, injectShareMeta, pathnameFromOriginalUrl, setCanonical, stripStaticIntro } from "../vite";
 
 const ALICE = { Authorization: "Bearer token-alice" };
 const BOB = { Authorization: "Bearer token-bob" };
@@ -626,6 +626,27 @@ describe("canonical link", () => {
 
     const encoded = htmlForPath(shell, pathnameFromOriginalUrl("/shared/abc%20d"), true);
     expect(encoded).toContain('<link rel="canonical" href="https://codepatchwork.com/shared/abc%20d">');
+  });
+
+  it("points the demo workspace and its routes at themselves", () => {
+    expect(htmlForPath(shell, "/demo", false)).toContain('<link rel="canonical" href="https://codepatchwork.com/demo">');
+    expect(htmlForPath(shell, "/demo/", false)).toContain('<link rel="canonical" href="https://codepatchwork.com/demo">');
+    expect(htmlForPath(shell, "/demo/collections", false)).toContain(
+      '<link rel="canonical" href="https://codepatchwork.com/demo/collections">',
+    );
+    expect(htmlForPath(shell, "/demo/collections", false)).not.toContain('href="https://codepatchwork.com/"');
+    expect(htmlForPath(shell, "/demonstration", false)).not.toContain("rel=\"canonical\"");
+  });
+
+  it("keeps the static intro on / only", () => {
+    const withIntro = shell.replace(
+      "</head>",
+      "</head>\n<body><div id=\"root\">\n  <!-- static-intro:start -->\n  <h1>CodePatchwork</h1>\n  <!-- static-intro:end -->\n</div></body>",
+    );
+    expect(htmlForPath(withIntro, "/", false)).toContain("<h1>CodePatchwork</h1>");
+    expect(htmlForPath(withIntro, "/collections", false)).not.toContain("<h1>");
+    expect(htmlForPath(withIntro, "/demo", false)).not.toContain("<h1>");
+    expect(stripStaticIntro(withIntro)).toContain('<div id="root">');
   });
 
   it("escapes a canonical href and ignores $& replacement tokens", () => {
