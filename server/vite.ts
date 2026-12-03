@@ -44,14 +44,37 @@ function decodePathSegment(segment: string): string {
   }
 }
 
-/** Keep the homepage canonical on `/`. Point a public share page at itself. Drop it elsewhere. */
+const STATIC_INTRO = /[ \t]*<!-- static-intro:start -->[\s\S]*?<!-- static-intro:end -->[ \t]*\r?\n?/;
+
+/** Drop the homepage's static intro (see client/index.html); other routes render their own content. */
+export function stripStaticIntro(html: string): string {
+  return html.replace(STATIC_INTRO, "");
+}
+
+/** Self canonical for the public demo workspace: /demo and its routes (query string and trailing slash ignored). */
+function demoCanonical(pathname: string): string | null {
+  if (pathname !== "/demo" && !pathname.startsWith("/demo/")) return null;
+  const segments = pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(decodePathSegment(segment)));
+  return `https://codepatchwork.com/${segments.join("/")}`;
+}
+
+/**
+ * Keep the homepage canonical (and its static intro) on `/`. Point a public share page and the demo
+ * workspace at themselves. Drop the canonical elsewhere.
+ */
 export function htmlForPath(html: string, pathname: string, shareCanonical: boolean): string {
   if (pathname === "/") return html;
+  html = stripStaticIntro(html);
   const share = pathname.match(/^\/shared\/([^/]+)\/?$/);
   if (share && shareCanonical) {
     const shareId = encodeURIComponent(decodePathSegment(share[1]));
     return setCanonical(html, `https://codepatchwork.com/shared/${shareId}`);
   }
+  const demo = demoCanonical(pathname);
+  if (demo) return setCanonical(html, demo);
   return setCanonical(html, null);
 }
 

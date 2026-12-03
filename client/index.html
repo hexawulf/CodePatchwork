@@ -23,7 +23,21 @@
     <link rel="shortcut icon" href="/favicon.ico?v=2">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- static-intro:start -->
+      <!-- Static intro for crawlers and slow loads; React replaces it on mount. The server strips it
+           on every route except "/" (see htmlForPath in server/vite.ts). -->
+      <main id="static-intro">
+        <h1>CodePatchwork — a visual code snippet manager</h1>
+        <p>
+          CodePatchwork is a fast, keyboard-first code snippet manager and visual code snippet library. Save
+          syntax-highlighted snippets, organize them into collections and tags, search them in seconds, and share
+          a clean link to any snippet you choose to make public.
+        </p>
+        <p>You can try it without signing in on the demo page, or sign in with Google to keep your own library.</p>
+      </main>
+      <!-- static-intro:end -->
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
