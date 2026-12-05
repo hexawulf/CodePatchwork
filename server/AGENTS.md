@@ -83,7 +83,7 @@ const result = await pool.query("SELECT * FROM snippets");
 
 ```typescript
 // ✅ Good: Protect routes with authMiddleware
-import { authMiddleware } from "./routes";
+import { authMiddleware } from "./middleware/auth";
 
 app.post("/api/snippets", authMiddleware, async (req, res) => {
   // req.user is now available (populated by authMiddleware)
@@ -193,7 +193,7 @@ app.get("/api/snippets/:id", async (req, res) => {
 #### ✅ DO: Use Firebase Admin SDK for Token Verification
 
 ```typescript
-// ✅ Good: server/routes.ts authMiddleware pattern
+// ✅ Good: server/middleware/auth.ts authMiddleware pattern
 import admin from "firebase-admin";
 
 export const authMiddleware: RequestHandler = async (req, res, next) => {
@@ -241,7 +241,7 @@ console.log(snippet.userid, snippet.createdat); // TypeScript error!
 - **Storage Layer**: `server/storage.ts` - Database operations (implements IStorage interface)
 - **Database Connection**: `server/db.ts` - PostgreSQL pool using `pg` and `drizzle-orm/node-postgres`
 - **Logger**: `server/logger.ts` - Winston configuration (logs to `~/logs/codepatchwork.log`)
-- **Auth Middleware**: `server/routes.ts:authMiddleware` - Firebase token verification
+- **Auth Middleware**: `server/middleware/auth.ts:authMiddleware` - Firebase token verification
 
 ### Storage Layer Interface (IStorage)
 
@@ -288,13 +288,13 @@ export interface IStorage {
 
 ```bash
 # Find all API routes
-rg -n "app\.(get|post|put|patch|delete)" server/routes.ts
+rg -n "app\.(get|post|put|patch|delete)" server/routes/
 
 # Find storage methods
 rg -n "async (get|create|update|delete)" server/storage.ts
 
 # Find auth middleware usage
-rg -n "authMiddleware" server/routes.ts
+rg -n "authMiddleware" server/routes/
 
 # Find database queries
 rg -n "db\.(select|insert|update|delete)" server/storage.ts
