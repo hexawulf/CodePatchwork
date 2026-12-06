@@ -55,7 +55,7 @@ async function getAuthToken(): Promise<string | null> {
   return null;
 }
 
-export async function apiRequest<T = any>(
+export async function apiRequest<T = unknown>(
   method: string,
   url: string,
   data?: unknown,
