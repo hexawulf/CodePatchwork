@@ -4,6 +4,21 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] — 2026-12-06
+
+### Security
+- `websocket-driver` 0.8.3 (was 0.8.2; GHSA-mxfr-rg9v-vp3c and GHSA-pgmr-8h6h-x8vv, high). It is a runtime dependency through `firebase-admin` → `@firebase/database` → `faye-websocket`, so the production audit gate in the release workflow would have blocked the next release. `minimatch` 11.0.10 (GHSA-3924-r96c-gp9w, low, development only). `npm audit` reports 0 vulnerabilities. Lockfile-only change (#45).
+
+### Changed
+- `apiRequest`'s result type now defaults to `unknown` instead of `any`, which removes the last lint warning. Every caller already passes an explicit type (#46).
+- `server/routes.ts` no longer re-exports `authMiddleware` and `isValidId`, which nothing imported from there; `server/AGENTS.md` now points to their real modules (#44).
+
+### Removed
+- Three unreferenced 2025 schema scripts in the repository root (`create_missing_tables.sql`, `fix_column_case.sql`, `fix_db_schema.sh`). The schema is managed by Drizzle and `scripts/add-v2-indexes.sql` (#47).
+
+### Fixed
+- README: the Screenshots heading had been merged into the caption line.
+
 ## [3.1.0] — 2026-12-02
 
 ### Security
