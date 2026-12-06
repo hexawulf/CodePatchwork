@@ -7,9 +7,6 @@ import { registerSnippetRoutes } from "./routes/snippets";
 import { registerCollectionRoutes } from "./routes/collections";
 import { registerCommentRoutes } from "./routes/comments";
 
-export { authMiddleware } from "./middleware/auth";
-export { isValidId } from "./routes/helpers";
-
 export async function registerRoutes(app: Express): Promise<Server> {
   // Malformed numeric ids are a client error, not a server error.
   for (const name of ["id", "snippetId", "collectionId"]) {
