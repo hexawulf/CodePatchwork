@@ -1,0 +1,19 @@
+# CodePatchwork
+
+> CodePatchwork is a keyboard-first code snippet library: store, tag, filter and search code snippets with syntax highlighting, group them in collections, and share them through public links with a plain-text raw endpoint.
+
+You sign in with Google to keep your own library. Without an account, the read-only demo opens the full library on sample data in the browser and makes no API calls. Built with React, TypeScript, Express and PostgreSQL.
+
+## Docs
+- [Home](https://codepatchwork.com/): the app (Google sign-in)
+- [Demo](https://codepatchwork.com/demo): read-only library on sample data, no sign-in
+
+## Source
+- [CodePatchwork on GitHub](https://github.com/hexawulf/CodePatchwork): source code and releases
+- [README](https://github.com/hexawulf/CodePatchwork#readme): features, install and configuration
+- [Changelog](https://github.com/hexawulf/CodePatchwork/blob/main/CHANGELOG.md): release history
+- [Security policy](https://github.com/hexawulf/CodePatchwork/blob/main/SECURITY.md): how to report a vulnerability
+- [Security audit](https://github.com/hexawulf/CodePatchwork/blob/main/docs/security/SECURITY_AUDIT_2026-11-30.md): latest published audit and its fixes
+
+## Optional
+- [0xwulf.dev](https://0xwulf.dev/): the author, 0xWulf, and other projects
