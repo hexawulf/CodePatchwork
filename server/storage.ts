@@ -34,8 +34,6 @@ export interface SnippetFilters {
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
-  getUserByEmail(email: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
   upsertUser(user: InsertUser): Promise<User>;
 
   getSnippets(filters?: SnippetFilters): Promise<Snippet[]>;
@@ -77,16 +75,6 @@ export class DatabaseStorage implements IStorage {
 
   async getUser(id: string): Promise<User | undefined> {
     const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    return row;
-  }
-
-  async getUserByEmail(email: string): Promise<User | undefined> {
-    const [row] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-    return row;
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const [row] = await db.insert(users).values(insertUser).returning();
     return row;
   }
 

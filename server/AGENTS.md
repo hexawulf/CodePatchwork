@@ -57,7 +57,7 @@ server/
 ### Naming Conventions
 
 - **Files**: camelCase (e.g., `storage.ts`, `routes.ts`)
-- **Functions**: camelCase (e.g., `getSnippets`, `createUser`)
+- **Functions**: camelCase (e.g., `getSnippets`, `upsertUser`)
 - **Interfaces**: PascalCase with `I` prefix (e.g., `IStorage`)
 - **Database operations**: Follow CRUD pattern (get, create, update, delete)
 
@@ -251,7 +251,7 @@ The `storage.ts` file implements this interface:
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  upsertUser(user: InsertUser): Promise<User>;
   
   // Snippets
   getSnippets(filters?: { search?: string; language?: string; userId?: string }): Promise<Snippet[]>;
