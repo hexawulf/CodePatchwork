@@ -237,7 +237,7 @@ console.log(snippet.userid, snippet.createdat); // TypeScript error!
 ### Critical Files to Understand
 
 - **Entry Point**: `server/index.ts` - Express app initialization, WebSocket setup, Vite integration
-- **API Routes**: `server/routes.ts` - ALL API endpoints (auth, snippets, collections, comments)
+- **API Routes**: `server/routes/*.ts` - endpoints by area (auth, snippets, collections, comments); `server/routes.ts` registers them and holds ID param validation, `/api/health` and the API 404
 - **Storage Layer**: `server/storage.ts` - Database operations (implements IStorage interface)
 - **Database Connection**: `server/db.ts` - PostgreSQL pool using `pg` and `drizzle-orm/node-postgres`
 - **Logger**: `server/logger.ts` - Winston configuration (logs to `~/logs/codepatchwork.log`)
@@ -248,35 +248,53 @@ console.log(snippet.userid, snippet.createdat); // TypeScript error!
 The `storage.ts` file implements this interface:
 
 ```typescript
+export interface SnippetFilters {
+  search?: string;
+  language?: string | string[];
+  tag?: string | string[];
+  favorites?: boolean;
+  isPublic?: boolean;
+  userId?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export interface IStorage {
-  // Users
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: InsertUser): Promise<User>;
-  
-  // Snippets
-  getSnippets(filters?: { search?: string; language?: string; userId?: string }): Promise<Snippet[]>;
+
+  getSnippets(filters?: SnippetFilters): Promise<Snippet[]>;
   getSnippet(id: number): Promise<Snippet | undefined>;
   createSnippet(snippet: InsertSnippet): Promise<Snippet>;
-  updateSnippet(id: number, snippet: InsertSnippet): Promise<Snippet>;
+  updateSnippet(id: number, snippet: Omit<InsertSnippet, "userId">): Promise<Snippet>;
   deleteSnippet(id: number): Promise<void>;
+  incrementSnippetViewCount(id: number): Promise<void>;
   toggleSnippetFavorite(id: number): Promise<Snippet>;
-  
-  // Collections
-  getCollections(): Promise<Collection[]>;
+
+  getLanguages(userId?: string): Promise<string[]>;
+  getTags(userId?: string): Promise<string[]>;
+  getMeta(userId?: string): Promise<LibraryMeta>;
+
+  getCollections(userId?: string): Promise<CollectionWithCount[]>;
+  getCollection(id: number): Promise<Collection | undefined>;
   createCollection(collection: InsertCollection): Promise<Collection>;
+  updateCollection(id: number, collection: Omit<InsertCollection, "userId">): Promise<Collection>;
   deleteCollection(id: number): Promise<void>;
-  
-  // Collection Items
-  addSnippetToCollection(item: InsertCollectionItem): Promise<CollectionItem>;
+
+  getCollectionSnippets(collectionId: number): Promise<Snippet[]>;
+  getSnippetCollectionIds(snippetId: number, userId: string): Promise<number[]>;
+  addSnippetToCollection(collectionItem: InsertCollectionItem): Promise<CollectionItem>;
   removeSnippetFromCollection(collectionId: number, snippetId: number): Promise<void>;
-  
-  // Comments
-  getComments(snippetId: number): Promise<Comment[]>;
-  createComment(comment: InsertComment): Promise<Comment>;
-  
-  // Sharing
-  generateShareId(snippetId: number): Promise<string>;
+
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
+  generateShareId(snippetId: number): Promise<string>;
+  toggleSnippetPublic(snippetId: number): Promise<Snippet>;
+
+  getComment(id: number): Promise<Comment | undefined>;
+  getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;
+  createComment(comment: InsertComment): Promise<Comment>;
+  updateComment(id: number, comment: Partial<InsertComment>): Promise<Comment>;
+  deleteComment(id: number): Promise<void>;
 }
 ```
 
