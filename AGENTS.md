@@ -110,7 +110,7 @@ rg -n "export default" client/src/pages
 rg -n "export (const use|function use)" client/src/hooks
 
 # Find API endpoints
-rg -n "app\.(get|post|put|patch|delete)" server/routes.ts
+rg -n "app\.(get|post|put|patch|delete)" server/routes.ts server/routes/
 
 # Find database operations
 rg -n "export (async function|const)" server/storage.ts

@@ -422,7 +422,7 @@ interface SnippetCardProps {
 }
 ```
 
-### In API Routes (server/routes.ts)
+### In API Routes (server/routes/*.ts)
 
 ```typescript
 import { insertSnippetSchema } from "@shared/schema";
