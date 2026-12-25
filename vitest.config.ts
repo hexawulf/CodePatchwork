@@ -12,5 +12,13 @@ export default defineConfig({
   },
   test: {
     exclude: ["node_modules/**", "dist/**", "e2e/**"],
+    coverage: {
+      provider: "v8",
+      include: ["server/**/*.ts", "shared/**/*.ts"],
+      exclude: ["server/__tests__/**", "server/viteDev.ts", "**/*.test.ts"],
+      thresholds: {
+        lines: 80,
+      },
+    },
   },
 });

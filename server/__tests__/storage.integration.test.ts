@@ -1,6 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const HAS_TEST_DB = Boolean(process.env.TEST_DATABASE_URL);
+const REQUIRE_DB = Boolean(process.env.CI || process.env.REQUIRE_TEST_DB);
+
+if (REQUIRE_DB && !HAS_TEST_DB) {
+  throw new Error(
+    "TEST_DATABASE_URL is required when CI or REQUIRE_TEST_DB is set; PostgreSQL integration tests must never skip.",
+  );
+}
 
 describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", () => {
   let storage: typeof import("../storage").storage;
@@ -40,7 +47,7 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     expect(user.id).toBe(uid);
     expect((await storage.getUser(uid))?.displayName).toBe("Integration Tester");
 
-    // 2. Snippets (public + private)
+    // 2. Snippets (public + private) + update + viewCount + favorite + public toggles
     const pub = await storage.createSnippet({
       title: "100% Async_Python Snippet",
       description: "Tests ILIKE wildcard escaping and GIN multi-tag lookup",
@@ -64,7 +71,29 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     expect(pub.id).toBeGreaterThan(0);
     expect(priv.id).toBeGreaterThan(0);
 
-    // 3. Multi-tag filter + wildcard search escaping
+    const updatedPriv = await storage.updateSnippet(priv.id, {
+      title: "Private Secret Helper v2",
+      code: "const secret = 2;",
+      language: "typescript",
+      description: "Updated",
+      tags: ["ts", "private"],
+      isPublic: false,
+      isFavorite: false,
+    });
+    expect(updatedPriv.title).toBe("Private Secret Helper v2");
+
+    await storage.incrementSnippetViewCount(pub.id);
+    expect((await storage.getSnippet(pub.id))?.viewCount).toBe(1);
+
+    const favToggled = await storage.toggleSnippetFavorite(priv.id);
+    expect(favToggled.isFavorite).toBe(true);
+    await storage.toggleSnippetFavorite(priv.id);
+
+    const pubToggled = await storage.toggleSnippetPublic(priv.id);
+    expect(pubToggled.isPublic).toBe(true);
+    await storage.toggleSnippetPublic(priv.id);
+
+    // 3. Multi-tag filter, wildcard search escaping, languages & tags listing
     const multiTagged = await storage.getSnippets({
       userId: uid,
       tag: ["python", "async"],
@@ -77,18 +106,29 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     });
     expect(literalPercent.map((s) => s.id)).toEqual([pub.id]);
 
+    const langs = await storage.getLanguages(uid);
+    expect(langs).toEqual(expect.arrayContaining(["python", "typescript"]));
+    const tags = await storage.getTags(uid);
+    expect(tags).toEqual(expect.arrayContaining(["python", "async", "private"]));
+
     // 4. Share ID generation & lookup
     const shareId = await storage.generateShareId(pub.id);
     expect(shareId.length).toBeGreaterThanOrEqual(8);
     const byShare = await storage.getSnippetByShareId(shareId);
     expect(byShare?.id).toBe(pub.id);
 
-    // 5. Collections + real "collectionItems" (collectionid, snippetid, createdat) mapping
+    // 5. Collections + real "collectionItems" mapping + update + remove
     const col = await storage.createCollection({
       name: "Integration Python Pack",
       description: "Verifies real collectionItems table mapping",
       userId: uid,
     });
+    const renamedCol = await storage.updateCollection(col.id, {
+      name: "Integration Python Pack v2",
+      description: "Renamed",
+    });
+    expect(renamedCol.name).toBe("Integration Python Pack v2");
+
     const item1 = await storage.addSnippetToCollection({
       collectionId: col.id,
       snippetId: pub.id,
@@ -110,6 +150,10 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     const matchedCol = colsWithCount.find((c) => c.id === col.id);
     expect(matchedCol?.snippetCount).toBe(1);
 
+    await storage.removeSnippetFromCollection(col.id, pub.id);
+    expect(await storage.getCollectionSnippets(col.id)).toEqual([]);
+    await storage.addSnippetToCollection({ collectionId: col.id, snippetId: pub.id });
+
     // 6. getMeta scoped vs public
     const ownerMeta = await storage.getMeta(uid);
     expect(ownerMeta.counts.total).toBe(2);
@@ -117,12 +161,26 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     expect(ownerMeta.counts.favorites).toBe(1);
     expect(ownerMeta.counts.collections).toBe(1);
 
-    // 7. Comments + transactional cascading deleteSnippet
+    // 7. Comments CRUD + transactional cascading deleteSnippet
     const comment = await storage.createComment({
       snippetId: pub.id,
       content: "Integration check comment",
       userId: uid,
     });
+    expect((await storage.getComment(comment.id))?.content).toBe("Integration check comment");
+    const editedComment = await storage.updateComment(comment.id, {
+      content: "Integration check comment edited",
+    });
+    expect(editedComment.content).toBe("Integration check comment edited");
+
+    const commentToDelete = await storage.createComment({
+      snippetId: pub.id,
+      content: "Temp comment",
+      userId: uid,
+    });
+    await storage.deleteComment(commentToDelete.id);
+    expect(await storage.getComment(commentToDelete.id)).toBeUndefined();
+
     const views = await storage.getCommentsBySnippetId(pub.id);
     expect(views.map((c) => c.id)).toEqual([comment.id]);
     expect(views[0]).not.toHaveProperty("userId");
