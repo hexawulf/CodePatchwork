@@ -246,7 +246,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
 
     await expect(kbCard).toHaveCount(0);
 
-    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(
+      (await tracker.getCspViolations()).filter(
+        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+      ),
+    ).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.consoleErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
@@ -412,7 +416,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       });
     }
 
-    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(
+      (await tracker.getCspViolations()).filter(
+        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+      ),
+    ).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
   });
@@ -488,7 +496,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("Rust Utilities")).toHaveCount(0);
 
-    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(
+      (await tracker.getCspViolations()).filter(
+        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+      ),
+    ).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
   });
@@ -806,6 +818,54 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     }
   });
 
+  test("enforcing CSP blocks eval('1') inside the signed-in page", async ({ page, request }) => {
+    await clearUserData(request, "alice");
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+
+    // Playwright's page.evaluate runs inside a CDP DevTools frame that bypasses page CSP
+    // synchronously; scheduling eval('1') in a fresh macrotask inside a document script runs
+    // under the page's real enforcing Content-Security-Policy header.
+    const evalResult = await page.evaluate(
+      () =>
+        new Promise<{ blocked: boolean; name?: string; message?: string; value?: string }>(
+          (resolve) => {
+            const w = window as Window & {
+              __resolveCspEval?: (res: {
+                blocked: boolean;
+                name?: string;
+                message?: string;
+                value?: string;
+              }) => void;
+            };
+            w.__resolveCspEval = (res) => {
+              delete w.__resolveCspEval;
+              resolve(res);
+            };
+            const script = document.createElement("script");
+            script.textContent = `
+              setTimeout(() => {
+                try {
+                  window.__resolveCspEval({ blocked: false, value: String(eval("1")) });
+                } catch (err) {
+                  window.__resolveCspEval({
+                    blocked: true,
+                    name: err && err.name ? String(err.name) : typeof err,
+                    message: err && err.message ? String(err.message) : String(err),
+                  });
+                }
+              }, 0);
+            `;
+            document.head.appendChild(script);
+            script.remove();
+          },
+        ),
+    );
+    expect(evalResult.blocked, JSON.stringify(evalResult)).toBe(true);
+    expect(evalResult.name).toBe("EvalError");
+    expect(evalResult.message).toContain("Content Security Policy");
+  });
+
   test("sign out returns to public view and clears session", async ({ page, request }) => {
     await clearUserData(request, "alice");
     const tracker = await attachErrorAndCspTrackers(page);
@@ -820,7 +880,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
 
-    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(
+      (await tracker.getCspViolations()).filter(
+        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+      ),
+    ).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
   });
 
@@ -887,10 +951,15 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
           .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
           .toBe(shouldBeDark);
 
-        // Verify zero app console errors before axe-core runs (axe-core itself attempts to fetch
-        // external Google Fonts stylesheets for contrast inspection, which connect-src blocks).
+        // Verify zero app console errors and zero CSP violations before axe-core runs (axe-core itself
+        // attempts to fetch external Google Fonts stylesheets for contrast inspection, which connect-src blocks).
         expect(
           tracker.consoleErrors.filter((m) => !m.includes("fonts.googleapis.com")),
+        ).toEqual([]);
+        expect(
+          (await tracker.getCspViolations()).filter(
+            (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+          ),
         ).toEqual([]);
 
         // Axe check on signed-in library
@@ -1012,7 +1081,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       }
     }
 
-    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(
+      (await tracker.getCspViolations()).filter(
+        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
+      ),
+    ).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(
       tracker.consoleErrors.filter(

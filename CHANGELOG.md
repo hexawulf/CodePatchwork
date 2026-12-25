@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Removed `'unsafe-eval'` from the enforcing `Content-Security-Policy` (`script-src`), with `CSP_ALLOW_EVAL=on` available as a zero-rebuild rollback switch; WEB-001 is fixed in code pending post-deploy Google popup sign-in verification in Chromium and Firefox.
+- Tightened the `Content-Security-Policy-Report-Only` probe to also drop `'unsafe-inline'` and `https://*.firebaseio.com` from `script-src` for the next CSP hardening step.
+
 ### CI & Release
 - Gated `.github/workflows/release.yml` behind `verify` (`scripts/verify-release.sh` checking strict `vX.Y.Z` tag format, `origin/main` ancestry, `package.json` version parity, and non-empty `CHANGELOG.md` notes) and `gate` (reusable `.github/workflows/ci.yml` via `workflow_call`), restricting write permissions to `publish` only.
 - Extracted release archive/SBOM/checksum generation into `scripts/build-release-assets.sh` and added the `Release dry run & production install` CI job with `npm audit --omit=dev` and `scripts/prod-install-smoke.sh`.

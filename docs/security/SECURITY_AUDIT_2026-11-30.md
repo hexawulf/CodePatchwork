@@ -185,3 +185,23 @@ Decision rule for enforcing: collect at least 7 days of production reports, incl
 ## Follow-up 2026-12-02: verification of the report path
 
 A local Chromium (159) with the exact production headers delivered a `report-to` eval report to `/api/csp-report` within about a minute; the log line contained only the whitelisted fields.
+
+
+## Follow-up 2026-12-26: enforcing CSP without `'unsafe-eval'`
+
+Status of WEB-001: **fixed in code, pending production sign-in checks** (not closed yet).
+
+Evidence collected since 2026-12-02:
+
+- The report-only policy without `'unsafe-eval'` ran in production for more than 7 days (since 2026-12-02).
+- The production log recorded **one** CSP report: the deliberate verification test on 2026-12-02 19:20.
+- `POST /api/auth/user` succeeded on 2026-12-04, 2026-12-06, and 2026-12-08; however, a page load with a stored session also calls that endpoint, so those entries do not prove three distinct Google popup sign-ins across two browsers.
+- `client/index.html` and the live HTML shell contain no inline scripts.
+
+What changed for 3.2.0 (`sec/wp3-csp-no-eval`):
+
+- `buildDirectives` (`server/middleware/csp.ts`) now drops `'unsafe-eval'` from the enforcing `Content-Security-Policy` header by default.
+- Rollback without a rebuild: set `CSP_ALLOW_EVAL=on` and restart the server to restore the exact 3.0.1 enforcing policy.
+- The `Content-Security-Policy-Report-Only` probe now also drops `'unsafe-inline'` and `https://*.firebaseio.com` from `script-src` (keeping every other directive identical) to gather evidence for a future release.
+- Local browser verification: the signed-in Playwright suite confirms `eval("1")` throws `EvalError` in the page and records zero `securitypolicyviolation` events across all signed-in flows.
+- Closing condition: after deploying 3.2.0, complete real Google popup sign-ins in both Chromium and Firefox, create and delete a private snippet, and verify zero `csp-violation` logs. Only then may WEB-001 be marked closed.

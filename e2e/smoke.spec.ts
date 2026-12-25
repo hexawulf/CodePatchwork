@@ -17,12 +17,15 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     expect(home.status()).toBe(200);
     const csp = home.headers()["content-security-policy"];
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("'unsafe-eval'");
+    expect(csp).not.toContain("unsafe-eval");
 
-    // WEB-001 evidence: a report-only policy without 'unsafe-eval' runs next to the enforcing one.
+    // Report-only probe now tests dropping 'unsafe-inline' and firebaseio from script-src as well.
     const reportOnly = home.headers()["content-security-policy-report-only"];
     expect(reportOnly).toContain("default-src 'self'");
     expect(reportOnly).not.toContain("unsafe-eval");
+    expect(reportOnly).toContain(
+      "script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com;",
+    );
     expect(reportOnly).toContain("report-uri /api/csp-report");
     // Live runs stay read-only: only post a sample report to a local server.
     const baseUrl = process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
