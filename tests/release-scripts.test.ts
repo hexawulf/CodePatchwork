@@ -1,0 +1,205 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const VERIFY_SCRIPT = path.join(REPO_ROOT, "scripts", "verify-release.sh");
+const BUILD_ASSETS_SCRIPT = path.join(REPO_ROOT, "scripts", "build-release-assets.sh");
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function setupTempGitRepo(opts: { pkgVersion?: string; changelog?: string } = {}) {
+  const base = makeTempDir("cpw-verify-");
+  const originDir = path.join(base, "origin.git");
+  const workDir = path.join(base, "work");
+
+  git(base, ["init", "--bare", "--initial-branch=main", originDir]);
+  git(base, ["clone", originDir, workDir]);
+  git(workDir, ["config", "user.name", "Test Operator"]);
+  git(workDir, ["config", "user.email", "test@example.test"]);
+  git(workDir, ["config", "commit.gpgsign", "false"]);
+  git(workDir, ["checkout", "-b", "main"]);
+
+  writeFileSync(
+    path.join(workDir, "package.json"),
+    JSON.stringify({ name: "codepatchwork", version: opts.pkgVersion ?? "3.2.0" }, null, 2) + "\n",
+  );
+  writeFileSync(
+    path.join(workDir, "CHANGELOG.md"),
+    opts.changelog ??
+      [
+        "# Changelog",
+        "",
+        "## [3.2.0] — 2026-12-26",
+        "",
+        "### Added",
+        "- Verified release gate.",
+        "",
+        "## [3.1.1] — 2026-12-06",
+        "",
+        "- Previous release.",
+        "",
+      ].join("\n"),
+  );
+
+  git(workDir, ["add", "package.json", "CHANGELOG.md"]);
+  git(workDir, ["commit", "-m", "chore: initial release fixture"]);
+  git(workDir, ["push", "-u", "origin", "main"]);
+
+  return { base, originDir, workDir };
+}
+
+function runVerify(cwd: string, tag: string): { ok: boolean; output: string } {
+  try {
+    const out = execFileSync("bash", [VERIFY_SCRIPT, tag], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { ok: true, output: out };
+  } catch (err: unknown) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    return { ok: false, output: `${e.stdout ?? ""}${e.stderr ?? ""}${e.message ?? ""}` };
+  }
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("scripts/verify-release.sh", () => {
+  it("passes for a valid vX.Y.Z tag on origin/main matching package.json and non-empty CHANGELOG", () => {
+    const { workDir } = setupTempGitRepo();
+    git(workDir, ["tag", "v3.2.0"]);
+
+    const res = runVerify(workDir, "v3.2.0");
+    expect(res.ok, res.output).toBe(true);
+  });
+
+  it("refuses tags that do not match strict vX.Y.Z format", () => {
+    const { workDir } = setupTempGitRepo();
+    for (const badTag of ["3.2.0", "v3.2", "v3.2.0-rc1", "release-3.2.0"]) {
+      git(workDir, ["tag", badTag]);
+      const res = runVerify(workDir, badTag);
+      expect(res.ok, `expected ${badTag} to fail`).toBe(false);
+      expect(res.output).toMatch(/vX\.Y\.Z|tag format/i);
+    }
+  });
+
+  it("refuses a tag pointing to a commit that is not an ancestor of origin/main", () => {
+    const { workDir } = setupTempGitRepo();
+    git(workDir, ["checkout", "-b", "unmerged-side"]);
+    writeFileSync(path.join(workDir, "side.txt"), "not on main\n");
+    git(workDir, ["add", "side.txt"]);
+    git(workDir, ["commit", "-m", "feat: unmerged commit"]);
+    git(workDir, ["tag", "v3.2.0"]);
+
+    const res = runVerify(workDir, "v3.2.0");
+    expect(res.ok, res.output).toBe(false);
+    expect(res.output).toMatch(/origin\/main|ancestor/i);
+  });
+
+  it("refuses a tag whose version differs from package.json", () => {
+    const { workDir } = setupTempGitRepo({ pkgVersion: "3.1.1" });
+    git(workDir, ["tag", "v3.2.0"]);
+
+    const res = runVerify(workDir, "v3.2.0");
+    expect(res.ok, res.output).toBe(false);
+    expect(res.output).toMatch(/package\.json/i);
+  });
+
+  it("refuses a tag with a missing CHANGELOG section", () => {
+    const { workDir } = setupTempGitRepo({
+      changelog: "# Changelog\n\n## [3.1.1] — 2026-12-06\n\n- Old release.\n",
+    });
+    git(workDir, ["tag", "v3.2.0"]);
+
+    const res = runVerify(workDir, "v3.2.0");
+    expect(res.ok, res.output).toBe(false);
+    expect(res.output).toMatch(/CHANGELOG/i);
+  });
+
+  it("refuses a tag with an empty CHANGELOG section", () => {
+    const { workDir } = setupTempGitRepo({
+      changelog: [
+        "# Changelog",
+        "",
+        "## [3.2.0] — 2026-12-26",
+        "",
+        "   ",
+        "## [3.1.1] — 2026-12-06",
+        "",
+        "- Old release.",
+        "",
+      ].join("\n"),
+    });
+    git(workDir, ["tag", "v3.2.0"]);
+
+    const res = runVerify(workDir, "v3.2.0");
+    expect(res.ok, res.output).toBe(false);
+    expect(res.output).toMatch(/CHANGELOG|empty/i);
+  });
+});
+
+describe("scripts/build-release-assets.sh", () => {
+  it("builds source archive without dist/, CycloneDX SBOM, and valid SHA256SUMS", () => {
+    const outDir = makeTempDir("cpw-assets-");
+    const label = "v3.1.1-dryrun";
+
+    execFileSync("bash", [BUILD_ASSETS_SCRIPT, "HEAD", label, outDir], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const tarPath = path.join(outDir, `codepatchwork-${label}.tar.gz`);
+    const sbomPath = path.join(outDir, `codepatchwork-${label}-sbom.cdx.json`);
+    const sumsPath = path.join(outDir, "SHA256SUMS");
+
+    const sums = readFileSync(sumsPath, "utf8");
+    expect(sums).toContain(`codepatchwork-${label}.tar.gz`);
+    expect(sums).toContain(`codepatchwork-${label}-sbom.cdx.json`);
+
+    // Checksums must verify cleanly
+    execFileSync("sha256sum", ["-c", "SHA256SUMS"], {
+      cwd: outDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    // SBOM must be valid CycloneDX JSON
+    const sbom = JSON.parse(readFileSync(sbomPath, "utf8")) as { bomFormat?: string };
+    expect(sbom.bomFormat).toBe("CycloneDX");
+
+    // Tarball must not contain dist/
+    const entries = execFileSync("tar", ["-tzf", tarPath], {
+      cwd: outDir,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+    expect(entries.length).toBeGreaterThan(10);
+    for (const entry of entries) {
+      expect(entry).not.toMatch(/^[^/]+\/dist(\/|$)/);
+    }
+  });
+});
