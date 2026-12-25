@@ -193,6 +193,21 @@ jobs:
     name: Release dry run & production install
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cp_test
+          POSTGRES_PASSWORD: cp_test_password
+          POSTGRES_DB: codepatchwork_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U cp_test -d codepatchwork_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -216,3 +231,16 @@ jobs:
           set -euo pipefail
           label="v$(node -p 'require("./package.json").version')-dryrun"
           bash scripts/build-release-assets.sh HEAD "$label" "${RUNNER_TEMP}/release-dry-run"
+
+      - name: Build production bundle
+        env:
+          VITE_FIREBASE_API_KEY: ci-demo-key
+          VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
+          VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
+        run: npm run build
+
+      - name: Smoke-test production bundle under npm ci --omit=dev
+        env:
+          DATABASE_URL: postgresql://cp_test:cp_test_password@127.0.0.1:5432/codepatchwork_test
+          VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
+        run: bash scripts/prod-install-smoke.sh

@@ -8,7 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### CI & Release
 - Gated `.github/workflows/release.yml` behind `verify` (`scripts/verify-release.sh` checking strict `vX.Y.Z` tag format, `origin/main` ancestry, `package.json` version parity, and non-empty `CHANGELOG.md` notes) and `gate` (reusable `.github/workflows/ci.yml` via `workflow_call`), restricting write permissions to `publish` only.
-- Extracted release archive/SBOM/checksum generation into `scripts/build-release-assets.sh` and added the `Release dry run & production install` CI job with `npm audit --omit=dev`.
+- Extracted release archive/SBOM/checksum generation into `scripts/build-release-assets.sh` and added the `Release dry run & production install` CI job with `npm audit --omit=dev` and `scripts/prod-install-smoke.sh`.
+
+### Fixed
+- Isolated dev-only Vite middleware into `server/viteDev.ts` using runtime `await import("vite")` and `loadConfigFromFile`, moving production static serving into `server/static.ts` so `dist/index.js` runs cleanly under `npm ci --omit=dev`.
 
 ## [3.1.1] — 2026-12-06
 
