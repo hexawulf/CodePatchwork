@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -162,11 +162,30 @@ describe("scripts/verify-release.sh", () => {
 
 describe("scripts/build-release-assets.sh", () => {
   it("builds source archive without dist/, CycloneDX SBOM, and valid SHA256SUMS", () => {
-    const outDir = makeTempDir("cpw-assets-");
+    const workDir = makeTempDir("cpw-assets-repo-");
+    const outDir = makeTempDir("cpw-assets-out-");
     const label = "v3.1.1-dryrun";
 
+    // Run in an isolated temp git repo so this test passes inside source tarballs (git archive exports) too.
+    git(workDir, ["init", "--initial-branch=main"]);
+    git(workDir, ["config", "user.name", "Test Operator"]);
+    git(workDir, ["config", "user.email", "test@example.test"]);
+    git(workDir, ["config", "commit.gpgsign", "false"]);
+    for (const f of ["README.md", "CHANGELOG.md", "LICENSE"]) {
+      copyFileSync(path.join(REPO_ROOT, f), path.join(workDir, f));
+    }
+    writeFileSync(
+      path.join(workDir, "package.json"),
+      JSON.stringify({ name: "codepatchwork", version: "3.1.1" }, null, 2) + "\n",
+    );
+    git(workDir, ["add", "package.json", "README.md", "CHANGELOG.md", "LICENSE"]);
+    git(workDir, ["commit", "-m", "chore: fixture for build-release-assets"]);
+    // Create an untracked dist/ directory on disk to prove the archive excludes dist/
+    mkdirSync(path.join(workDir, "dist"), { recursive: true });
+    writeFileSync(path.join(workDir, "dist", "index.js"), "// should never be archived\n");
+
     execFileSync("bash", [BUILD_ASSETS_SCRIPT, "HEAD", label, outDir], {
-      cwd: REPO_ROOT,
+      cwd: workDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -197,7 +216,7 @@ describe("scripts/build-release-assets.sh", () => {
     })
       .split("\n")
       .filter(Boolean);
-    expect(entries.length).toBeGreaterThan(10);
+    expect(entries.length).toBeGreaterThanOrEqual(4);
     for (const entry of entries) {
       expect(entry).not.toMatch(/^[^/]+\/dist(\/|$)/);
     }
