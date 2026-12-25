@@ -55,9 +55,6 @@ jobs:
       - name: Type check
         run: npm run check
 
-      - name: Unit & route tests
-        run: npm test
-
       - name: Push schema and indexes to PostgreSQL
         env:
           DATABASE_URL: postgresql://cp_test:cp_test_password@127.0.0.1:5432/codepatchwork_test
@@ -65,12 +62,12 @@ jobs:
           npx drizzle-kit push --force
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/add-v2-indexes.sql
 
-      - name: PostgreSQL integration tests
+      - name: Unit, route, and PostgreSQL integration tests with coverage floor (no skips)
         env:
           TEST_DATABASE_URL: postgresql://cp_test:cp_test_password@127.0.0.1:5432/codepatchwork_test
-        run: npm run test:int
+        run: npm run test:cov
 
-      - name: Production build
+      - name: Production build, stub check, and bundle budget
         env:
           VITE_FIREBASE_API_KEY: ci-demo-key
           VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
@@ -78,6 +75,7 @@ jobs:
         run: |
           npm run build
           node scripts/check-prod-bundle.mjs
+          npm run check:bundle
 
   secrets:
     name: Secrets scan (gitleaks)

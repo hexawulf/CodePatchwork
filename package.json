@@ -12,11 +12,13 @@
     "lint": "eslint .",
     "db:push": "drizzle-kit push",
     "test": "vitest run",
+    "test:cov": "vitest run --coverage --reporter=default --reporter=json --outputFile=coverage/vitest-results.json && node scripts/assert-vitest-results.mjs coverage/vitest-results.json",
     "test:watch": "vitest",
-    "test:int": "vitest run server/__tests__/storage.integration.test.ts",
-    "test:e2e": "playwright test --project=chromium",
-    "test:e2e:auth": "playwright test --project=signed-in",
-    "test:e2e:live": "CODEPATCHWORK_BASE_URL=https://codepatchwork.com playwright test --project=chromium"
+    "test:int": "REQUIRE_TEST_DB=1 vitest run server/__tests__/storage.integration.test.ts",
+    "test:e2e": "playwright test --project=chromium && node e2e/assert-results.mjs local",
+    "test:e2e:auth": "playwright test --project=signed-in && node e2e/assert-results.mjs auth",
+    "test:e2e:live": "CODEPATCHWORK_BASE_URL=https://codepatchwork.com playwright test --project=chromium && node e2e/assert-results.mjs live",
+    "check:bundle": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
     "@firebase/app": "^0.16.8",
@@ -68,6 +70,7 @@
     "@types/react-dom": "19.3.0",
     "@types/supertest": "^7.2.1",
     "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "4.1.12",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",

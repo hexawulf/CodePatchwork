@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, isLoopbackBaseUrl } from "./fixtures";
 import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -27,9 +27,8 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
       "script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com;",
     );
     expect(reportOnly).toContain("report-uri /api/csp-report");
-    // Live runs stay read-only: only post a sample report to a local server.
-    const baseUrl = process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
-    if (new URL(baseUrl).hostname === "127.0.0.1") {
+    // Live runs stay read-only: only post a sample report to a loopback server.
+    if (isLoopbackBaseUrl(process.env.CODEPATCHWORK_BASE_URL)) {
       const report = await request.post("/api/csp-report", {
         headers: { "content-type": "application/csp-report" },
         data: JSON.stringify({
@@ -148,7 +147,11 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     expect(violations, JSON.stringify(violations, null, 2)).toEqual([]);
   });
 
-  test("public library meets WCAG 2.1 A/AA in both themes", async ({ page }) => {
+  test("public library meets WCAG 2.1 A/AA in both themes", async ({ page, baseURL }) => {
+    // Live public library holds 220+ snippets, so dual-theme axe contrast analysis needs ~30s on live.
+    if (!isLoopbackBaseUrl(baseURL)) {
+      test.setTimeout(90_000);
+    }
     await page.addInitScript(() => localStorage.setItem("theme", "light"));
     await page.goto("/", { waitUntil: "networkidle" });
     // Axe must sample settled theme colors, not intermediate colors during CSS transitions.
@@ -181,7 +184,7 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     const pub = await request.get("/api/public/snippets");
     const snippets = (await pub.json()) as Array<{ shareId?: string | null; title: string; code: string }>;
     const shared = snippets.find((s) => Boolean(s.shareId));
-    test.skip(!shared, "No public snippet with a shareId found");
+    expect(shared, "at least one public snippet with a shareId must exist").toBeDefined();
 
     const shareId = shared!.shareId!;
     const raw = await request.get(`/api/shared/${shareId}/raw`);
