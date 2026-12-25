@@ -104,6 +104,23 @@ export function serveStatic(app: Express) {
   }
 
   const indexHtml = fs.readFileSync(indexPath, "utf-8");
+  const securityTxtPath = path.resolve(distPath, ".well-known", "security.txt");
+  const securityTxt = fs.existsSync(securityTxtPath)
+    ? fs.readFileSync(securityTxtPath, "utf-8")
+    : null;
+
+  // Express static and sendFile ignore dot folders by default, so serve RFC 9116 security.txt explicitly.
+  app.get("/.well-known/security.txt", (_req, res) => {
+    if (securityTxt === null) {
+      res.status(404).type("text/plain; charset=utf-8").send("Not found\n");
+      return;
+    }
+    res
+      .status(200)
+      .setHeader("Content-Type", "text/plain; charset=utf-8")
+      .setHeader("Cache-Control", "public, max-age=86400")
+      .send(securityTxt);
+  });
 
   app.use(
     "/assets",

@@ -6,9 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Added MIT `LICENSE`, declared `"engines": { "node": ">=24.12" }`, updated Node/React/ESLint versions in `README.md` and `AGENTS.md`, moved API reference and lean `--omit=dev` deployment steps to `docs/DEVELOPMENT.md` (keeping `README.md` under 160 lines), and removed the superseded `INTEGRATION_TESTS.md` outline now covered by `e2e/signed-in.spec.ts` and `e2e/smoke.spec.ts`.
+
 ### Security
 - Removed `'unsafe-eval'` from the enforcing `Content-Security-Policy` (`script-src`), with `CSP_ALLOW_EVAL=on` available as a zero-rebuild rollback switch; WEB-001 is fixed in code pending post-deploy Google popup sign-in verification in Chromium and Firefox.
 - Tightened the `Content-Security-Policy-Report-Only` probe to also drop `'unsafe-inline'` and `https://*.firebaseio.com` from `script-src` for the next CSP hardening step.
+- Served RFC 9116 `/.well-known/security.txt` as `text/plain` (`Contact: mailto:dev@0xwulf.dev`) and added `scripts/check-no-leaks.mjs` in CI to scan tracked files and `dist/` for private IPs, home paths, personal emails, and optional `LEAK_GUARD_HOSTNAMES`.
 
 ### CI & Release
 - Gated `.github/workflows/release.yml` behind `verify` (`scripts/verify-release.sh` checking strict `vX.Y.Z` tag format, `origin/main` ancestry, `package.json` version parity, and non-empty `CHANGELOG.md` notes) and `gate` (reusable `.github/workflows/ci.yml` via `workflow_call`), restricting write permissions to `publish` only.

@@ -15,6 +15,8 @@ import { serveStatic } from "../static";
 
 const PUBLIC_DIR = path.resolve(import.meta.dirname, "..", "public");
 const ASSETS_DIR = path.join(PUBLIC_DIR, "assets");
+const WELL_KNOWN_DIR = path.join(PUBLIC_DIR, ".well-known");
+const SECURITY_TXT = "Contact: mailto:dev@0xwulf.dev\nExpires: 2027-12-25T23:59:59.000Z\n";
 const INDEX_HTML = [
   "<!doctype html>",
   "<html>",
@@ -36,12 +38,12 @@ const INDEX_HTML = [
 let createdPublicDir = false;
 
 beforeAll(() => {
-  if (!mkdirSync(ASSETS_DIR, { recursive: true })) {
-    // existed
-  }
+  mkdirSync(ASSETS_DIR, { recursive: true });
+  mkdirSync(WELL_KNOWN_DIR, { recursive: true });
   createdPublicDir = true;
   writeFileSync(path.join(PUBLIC_DIR, "index.html"), INDEX_HTML);
   writeFileSync(path.join(ASSETS_DIR, "app-abc123.js"), "console.log('ok');");
+  writeFileSync(path.join(WELL_KNOWN_DIR, "security.txt"), SECURITY_TXT);
 });
 
 afterAll(() => {
@@ -92,6 +94,13 @@ describe("serveStatic", () => {
     expect(sharedErr.status).toBe(200);
     expect(sharedErr.text).toContain("<title>CodePatchwork</title>");
     expect(sharedErr.text).not.toContain('rel="canonical"');
+
+    // /.well-known/security.txt is served as text/plain, never the SPA HTML shell
+    const secTxt = await request(app).get("/.well-known/security.txt");
+    expect(secTxt.status).toBe(200);
+    expect(secTxt.headers["content-type"]).toContain("text/plain");
+    expect(secTxt.text).toContain("Contact: mailto:dev@0xwulf.dev");
+    expect(secTxt.text).not.toMatch(/<!doctype|<html/i);
 
     // SPA fallback on /collections drops canonical and static intro
     const spa = await request(app).get("/collections");
