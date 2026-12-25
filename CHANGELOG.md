@@ -4,6 +4,12 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### CI & Release
+- Gated `.github/workflows/release.yml` behind `verify` (`scripts/verify-release.sh` checking strict `vX.Y.Z` tag format, `origin/main` ancestry, `package.json` version parity, and non-empty `CHANGELOG.md` notes) and `gate` (reusable `.github/workflows/ci.yml` via `workflow_call`), restricting write permissions to `publish` only.
+- Extracted release archive/SBOM/checksum generation into `scripts/build-release-assets.sh` and added the `Release dry run & production install` CI job with `npm audit --omit=dev`.
+
 ## [3.1.1] — 2026-12-06
 
 ### Security
