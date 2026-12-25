@@ -17,7 +17,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["client/src/**/*.{ts,tsx}"],
+    files: ["client/src/**/*.{ts,tsx}", "e2e/stubs/**/*.ts"],
     plugins: {
       "react-hooks": reactHooks,
     },
@@ -35,7 +35,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ["server/**/*.ts", "shared/**/*.ts", "e2e/**/*.ts", "*.ts", "*.mjs"],
+    files: ["server/**/*.ts", "shared/**/*.ts", "e2e/**/*.ts", "e2e/**/*.mjs", "*.ts", "*.mjs"],
+    ignores: ["e2e/stubs/**/*.ts"],
     languageOptions: {
       globals: globals.node,
     },

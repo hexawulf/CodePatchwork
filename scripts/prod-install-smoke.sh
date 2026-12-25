@@ -20,6 +20,8 @@ if grep -Eq '^[[:space:]]*import[[:space:]].*from[[:space:]]+["'\''](vite|@vitej
   exit 1
 fi
 
+node scripts/check-prod-bundle.mjs
+
 SMOKE_PORT="${SMOKE_PORT:-13105}"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cpw-prod-smoke-XXXXXX")"
 SERVER_PID=""

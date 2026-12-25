@@ -14,6 +14,12 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testIgnore: /signed-in\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "signed-in",
+      testMatch: /signed-in\.spec\.ts/,
       use: { ...devices["Desktop Chrome"] },
     },
   ],
