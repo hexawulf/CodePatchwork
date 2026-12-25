@@ -54,6 +54,14 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     const metaBody = await meta.json();
     expect(metaBody.counts.public).toBeGreaterThan(0);
 
+    // /.well-known/security.txt must be plain text, not the SPA HTML shell
+    const secTxt = await request.get("/.well-known/security.txt");
+    expect(secTxt.status()).toBe(200);
+    expect(secTxt.headers()["content-type"]).toContain("text/plain");
+    const secBody = await secTxt.text();
+    expect(secBody).toContain("Contact: mailto:dev@0xwulf.dev");
+    expect(secBody).not.toMatch(/<!doctype|<html/i);
+
     // Protected route must still fail closed with 401
     const unauth = await request.get("/api/snippets");
     expect(unauth.status()).toBe(401);

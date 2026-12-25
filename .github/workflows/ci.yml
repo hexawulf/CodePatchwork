@@ -67,7 +67,7 @@ jobs:
           TEST_DATABASE_URL: postgresql://cp_test:cp_test_password@127.0.0.1:5432/codepatchwork_test
         run: npm run test:cov
 
-      - name: Production build, stub check, and bundle budget
+      - name: Production build, stub check, bundle budget, and leak guard
         env:
           VITE_FIREBASE_API_KEY: ci-demo-key
           VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
@@ -76,6 +76,7 @@ jobs:
           npm run build
           node scripts/check-prod-bundle.mjs
           npm run check:bundle
+          node scripts/check-no-leaks.mjs --require-dist
 
   secrets:
     name: Secrets scan (gitleaks)
@@ -103,6 +104,9 @@ jobs:
       - name: Scan history for secrets
         run: |
           "${RUNNER_TEMP}/gitleaks" git --redact --no-banner --exit-code 1 .
+
+      - name: Zero-leak guard over tracked files
+        run: node scripts/check-no-leaks.mjs
 
   e2e:
     name: E2E Smoke Tests (Playwright Chromium)

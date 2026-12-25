@@ -1,0 +1,95 @@
+# Development, API Reference & Deployment
+
+## Prerequisites
+
+- **Node.js 24.12+** (`"engines": { "node": ">=24.12" }`)
+- **PostgreSQL 16+**
+- A Firebase project with Google Sign-In enabled and a Firebase Admin service account JSON file
+
+## Local Setup
+
+1. Clone and install dependencies:
+   ```bash
+   git clone https://github.com/hexawulf/CodePatchwork.git
+   cd CodePatchwork
+   npm ci
+   ```
+
+2. Create a `.env` file (see `.env.example`):
+   ```env
+   PORT=3001
+   DATABASE_URL=postgresql://username:password@localhost:5432/codepatchwork
+   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json
+   LOG_DIR=./logs
+
+   VITE_FIREBASE_API_KEY=...
+   VITE_FIREBASE_AUTH_DOMAIN=...
+   VITE_FIREBASE_PROJECT_ID=...
+   VITE_FIREBASE_STORAGE_BUCKET=...
+   VITE_FIREBASE_MESSAGING_SENDER_ID=...
+   VITE_FIREBASE_APP_ID=...
+   ```
+
+3. Push schema and apply performance indexes:
+   ```bash
+   npm run db:push
+   psql "$DATABASE_URL" -f scripts/add-v2-indexes.sql
+   ```
+
+4. Start the development server:
+   ```bash
+   npm run dev
+   ```
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Run Express + Vite dev middleware on `PORT` (default `3001`) |
+| `npm run check` | TypeScript strict type-check (`tsc`) |
+| `npm run lint` | Run ESLint 10 flat config across client, server, shared, and E2E |
+| `npm test` | Run Vitest unit and route test suites (`server/`, `client/src/`, `tests/`) |
+| `npm run test:cov` | Run Vitest with 80% line coverage floor (`server/` + `shared/`) and zero-skip assertion |
+| `npm run test:int` | Run real PostgreSQL `DatabaseStorage` integration tests (`TEST_DATABASE_URL`) |
+| `npm run test:e2e` | Run Playwright Chromium smoke + demo E2E suite with zero-skip assertion |
+| `npm run test:e2e:auth` | Run signed-in Playwright E2E suite against a `--mode e2e` build + emulator stub |
+| `npm run test:e2e:live` | Run read-only Playwright E2E smoke suite against `https://codepatchwork.com` |
+| `npm run build` | Build client (`dist/public/`) with split vendor chunks and bundle server (`dist/index.js`) |
+| `npm run check:bundle` | Enforce the 215,000-byte gzip first-load JS budget on `dist/public/index.html` |
+| `npm run check:leaks` | Scan tracked files and `dist/` for private IPs, home paths, and personal emails |
+| `npm start` | Run the production bundle (`dist/index.js`) |
+| `npm run db:push` | Push `shared/schema.ts` to PostgreSQL via `drizzle-kit` |
+
+## API Overview
+
+| Group | Endpoints |
+|---|---|
+| Health | `GET /api/health`, `GET /api/test` |
+| Security | `GET /.well-known/security.txt`, `POST /api/csp-report` |
+| Auth | `POST /api/auth/user`, `GET /api/auth/me` |
+| Library & Meta | `GET /api/meta`, `GET /api/languages`, `GET /api/tags` |
+| Snippets | `GET/POST /api/snippets` (`search`, `language`, `tag`, `favorites`, `visibility`, `limit`, `offset`), `GET/PUT/DELETE /api/snippets/:id`, `GET /api/snippets/:id/collections`, `POST /api/snippets/:id/favorite`, `POST /api/snippets/:id/share`, `POST /api/snippets/:id/publish`, `GET /api/snippets/export`, `POST /api/snippets/import` |
+| Public & Raw | `GET /api/public/snippets`, `GET /api/public/snippets/:id`, `GET /api/shared/:shareId`, `GET /api/shared/:shareId/raw` |
+| Collections | `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/:id`, `GET /api/collections/:id/snippets`, `POST/DELETE /api/collections/:collectionId/snippets/:snippetId` |
+| Comments | `GET/POST /api/snippets/:snippetId/comments`, `PUT/DELETE /api/comments/:id` |
+
+## Production Deployment (Lean Install)
+
+Build first while devDependencies (`vite`, `esbuild`, `typescript`) are installed, then switch `node_modules` to production-only dependencies before reloading the server:
+
+```bash
+npm ci
+npm run check
+npm test
+npm run build
+npm ci --omit=dev --ignore-scripts
+psql "$DATABASE_URL" -f scripts/add-v2-indexes.sql
+pm2 reload codepatchwork --update-env
+```
+
+`dist/index.js` keeps dev-only Vite middleware behind a runtime dynamic import in `server/viteDev.ts`, so production runs cleanly with `--omit=dev`.
+
+### Rollback Environment Switches
+
+- `CSP_ALLOW_EVAL=on` — restores `'unsafe-eval'` in the enforcing `Content-Security-Policy` header without a rebuild.
+- `CSP_REPORT_ONLY=off` — disables the `Content-Security-Policy-Report-Only` probe header.
