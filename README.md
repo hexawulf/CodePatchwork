@@ -41,7 +41,6 @@ Light mode, CodePatchwork 3.1.0, taken from the read-only [demo](https://codepat
       <img src="docs/screenshots/collection-detail.png" alt="A collection of four frontend snippets with export to JSON" />
     </td>
   </tr>
-</table>r>
 </table>
 
 ## Features (v3.0)
