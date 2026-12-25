@@ -16,6 +16,14 @@ if (process.env.NODE_ENV === "production") {
 }
 
 /* ── 1. Firebase Admin setup ──────────────────────────────────── */
+if (process.env.FIREBASE_AUTH_EMULATOR_HOST && process.env.NODE_ENV !== "test") {
+  const msg =
+    "FIREBASE_AUTH_EMULATOR_HOST is set outside NODE_ENV=test; refusing to start with disabled token signature verification.";
+  process.stderr.write(`${msg}\n`);
+  logger.error(msg);
+  process.exit(1);
+}
+
 const credentialsEnv = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 if (credentialsEnv) {
   const svcPath = path.resolve(process.cwd(), credentialsEnv);

@@ -75,7 +75,9 @@ jobs:
           VITE_FIREBASE_API_KEY: ci-demo-key
           VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
           VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/check-prod-bundle.mjs
 
   secrets:
     name: Secrets scan (gitleaks)
@@ -143,7 +145,9 @@ jobs:
           VITE_FIREBASE_API_KEY: ci-demo-key
           VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
           VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/check-prod-bundle.mjs
 
       - name: Prepare and seed PostgreSQL
         env:
@@ -188,6 +192,34 @@ jobs:
           done
           curl -fsS http://127.0.0.1:3099/api/health
           npm run test:e2e
+
+      - name: Build E2E bundle and run signed-in Playwright suite
+        env:
+          NODE_ENV: test
+          PORT: "3098"
+          AUTH_STUB_PORT: "39923"
+          FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:39923"
+          DATABASE_URL: postgresql://cp_test:cp_test_password@127.0.0.1:5432/codepatchwork_test
+          LOG_DIR: /tmp/codepatchwork-e2e-auth-logs
+          CODEPATCHWORK_BASE_URL: http://127.0.0.1:3098
+          VITE_FIREBASE_API_KEY: ci-demo-key
+          VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
+          VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
+        run: |
+          npm run build:e2e
+          node e2e/auth-lookup-stub.mjs &
+          STUB_PID=$!
+          node dist/index.js &
+          APP_PID=$!
+          trap 'kill "${APP_PID}" "${STUB_PID}" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:39923/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:3098/api/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3098/api/health
+          npm run test:e2e:auth
 
   release-dry-run:
     name: Release dry run & production install
@@ -237,7 +269,9 @@ jobs:
           VITE_FIREBASE_API_KEY: ci-demo-key
           VITE_FIREBASE_AUTH_DOMAIN: ci-demo.firebaseapp.com
           VITE_FIREBASE_PROJECT_ID: codepatchwork-ci
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/check-prod-bundle.mjs
 
       - name: Smoke-test production bundle under npm ci --omit=dev
         env:

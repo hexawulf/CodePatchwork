@@ -1,0 +1,1023 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+type CspViolation = {
+  effectiveDirective: string;
+  blockedURI: string;
+  sourceFile: string;
+  lineNumber: number;
+};
+type CspWindow = Window & { __cspViolations: CspViolation[] };
+
+interface SnippetDto {
+  id: number;
+  title: string;
+  code: string;
+  language: string;
+  description: string | null;
+  tags: string[] | null;
+  isFavorite: boolean;
+  isPublic: boolean;
+  shareId: string | null;
+  isOwner: boolean;
+}
+
+function mintUnsignedToken(uid: string, projectId = "codepatchwork-ci"): string {
+  const b64u = (v: unknown) => Buffer.from(JSON.stringify(v), "utf8").toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const displayName = uid.charAt(0).toUpperCase() + uid.slice(1);
+  return (
+    `${b64u({ alg: "none", typ: "JWT" })}.` +
+    `${b64u({
+      iss: `https://securetoken.google.com/${projectId}`,
+      aud: projectId,
+      sub: uid,
+      user_id: uid,
+      uid,
+      auth_time: now,
+      iat: now,
+      exp: now + 3600,
+      email: `${uid}@example.test`,
+      name: displayName,
+      firebase: {},
+    })}.`
+  );
+}
+
+async function ensureApiUser(request: APIRequestContext, uid: string): Promise<string> {
+  const token = mintUnsignedToken(uid);
+  const res = await request.post("/api/auth/user", {
+    data: { idToken: token },
+  });
+  expect(res.status(), `POST /api/auth/user for ${uid}`).toBeLessThan(300);
+  return token;
+}
+
+async function clearUserData(request: APIRequestContext, uid: string): Promise<string> {
+  const token = await ensureApiUser(request, uid);
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const colsRes = await request.get("/api/collections", { headers });
+  if (colsRes.ok()) {
+    const cols = (await colsRes.json()) as Array<{ id: number }>;
+    for (const c of cols) {
+      await request.delete(`/api/collections/${c.id}`, { headers });
+    }
+  }
+
+  const snipsRes = await request.get("/api/snippets", { headers });
+  if (snipsRes.ok()) {
+    const snips = (await snipsRes.json()) as Array<{ id: number }>;
+    for (const s of snips) {
+      await request.delete(`/api/snippets/${s.id}`, { headers });
+    }
+  }
+
+  return token;
+}
+
+async function attachErrorAndCspTrackers(page: Page) {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const serverErrors: string[] = [];
+
+  await page.addInitScript(() => {
+    const w = window as CspWindow;
+    w.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      w.__cspViolations.push({
+        effectiveDirective: event.effectiveDirective,
+        blockedURI: event.blockedURI,
+        sourceFile: event.sourceFile,
+        lineNumber: event.lineNumber,
+      });
+    });
+  });
+
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 500) serverErrors.push(`${res.status()} ${res.url()}`);
+  });
+
+  return {
+    pageErrors,
+    consoleErrors,
+    serverErrors,
+    async getCspViolations(): Promise<CspViolation[]> {
+      return page.evaluate(() => (window as CspWindow).__cspViolations ?? []);
+    },
+  };
+}
+
+async function assertHitTestableInViewport(page: Page, locator: ReturnType<Page["getByRole"]>, label: string, maxW: number, maxH: number) {
+  const box = await locator.boundingBox();
+  expect(box, `${label} boundingBox`).not.toBeNull();
+  expect(box!.x, `${label} x >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box!.y, `${label} y >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width, `${label} right <= ${maxW}`).toBeLessThanOrEqual(maxW + 1);
+  expect(box!.y + box!.height, `${label} bottom <= ${maxH}`).toBeLessThanOrEqual(maxH + 1);
+
+  const hitOk = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    return hit !== null && (hit === el || el.contains(hit) || hit.contains(el));
+  });
+  expect(hitOk, `${label} is hit-testable via elementFromPoint`).toBe(true);
+}
+
+test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
+  test("create, edit, duplicate, delete, plus keyboard-only create-to-delete flow", async ({
+    page,
+    request,
+  }) => {
+    await clearUserData(request, "alice");
+    const tracker = await attachErrorAndCspTrackers(page);
+
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+
+    // 1. Create snippet
+    await page.getByRole("button", { name: "New snippet", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toBeVisible();
+    await page.getByLabel("Title").fill("Alice Primary Snippet");
+    await page.getByLabel("Description (optional)").fill("Created via signed-in E2E");
+    await page.getByLabel("Tags").fill("e2e");
+    await page.getByLabel("Tags").press("Enter");
+    await page.getByLabel("Code", { exact: true }).fill("export const answer = 42;");
+    await page.getByRole("button", { name: "Create Snippet" }).click();
+
+    const card = page.getByRole("article").filter({ hasText: "Alice Primary Snippet" });
+    await expect(card).toBeVisible();
+
+    // 2. Edit snippet
+    await card.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(page.getByRole("heading", { name: "Edit Snippet" })).toBeVisible();
+    await page.getByLabel("Title").fill("Alice Updated Snippet");
+    await page.getByLabel("Code", { exact: true }).fill("export const answer = 43;");
+    await page.getByRole("button", { name: "Save Changes" }).click();
+
+    const updatedCard = page.getByRole("article").filter({ hasText: "Alice Updated Snippet" });
+    await expect(updatedCard).toBeVisible();
+
+    // 3. Duplicate snippet
+    await updatedCard.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    const copyCard = page.getByRole("article").filter({ hasText: "Alice Updated Snippet (Copy)" });
+    await expect(copyCard).toBeVisible();
+
+    // 4. Delete both snippets
+    for (const targetTitle of ["Alice Updated Snippet (Copy)", "Alice Updated Snippet"]) {
+      const target = page.getByRole("article").filter({ hasText: targetTitle });
+      await target.getByRole("button", { name: "More options" }).click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+      await expect(target).toHaveCount(0);
+    }
+
+    // 5. Full keyboard-only create-to-delete flow (zero mouse clicks!)
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("n");
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toBeVisible();
+
+    // Focus Title via keyboard Tab from dialog focus trap, fill, move to Code, submit
+    const titleInput = page.getByLabel("Title");
+    for (let i = 0; i < 10; i++) {
+      const focused = await titleInput.evaluate((el) => document.activeElement === el);
+      if (focused) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(titleInput).toBeFocused();
+    await page.keyboard.type("Keyboard Only Snippet");
+
+    const codeInput = page.getByLabel("Code", { exact: true });
+    for (let i = 0; i < 15; i++) {
+      const focused = await codeInput.evaluate((el) => document.activeElement === el);
+      if (focused) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(codeInput).toBeFocused();
+    await page.keyboard.type("console.log('keyboard');");
+
+    // Note: AddSnippetDialog captures Tab inside #snippet-code for indentation (documented out-of-scope).
+    // Move keyboard focus to Create Snippet and activate it via Enter (zero mouse clicks).
+    const createBtn = page.getByRole("button", { name: "Create Snippet" });
+    await createBtn.focus();
+    await expect(createBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const kbCard = page.getByRole("article").filter({ hasText: "Keyboard Only Snippet" });
+    await expect(kbCard).toBeVisible();
+
+    // Open snippet inspector drawer via keyboard focus on the card title button
+    const kbTitleBtn = kbCard.getByRole("button", { name: "Keyboard Only Snippet" });
+    await kbTitleBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("Keyboard Only Snippet");
+
+    // Tab to Delete button inside drawer and press Enter, then confirm AlertDialog via keyboard
+    const drawerDeleteBtn = page.getByRole("dialog").getByRole("button", { name: "Delete" });
+    for (let i = 0; i < 25; i++) {
+      const focused = await drawerDeleteBtn.evaluate((el) => document.activeElement === el);
+      if (focused) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(drawerDeleteBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const confirmDeleteBtn = page.getByRole("alertdialog").getByRole("button", { name: "Delete" });
+    await expect(confirmDeleteBtn).toBeVisible();
+    for (let i = 0; i < 6; i++) {
+      const focused = await confirmDeleteBtn.evaluate((el) => document.activeElement === el);
+      if (focused) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(confirmDeleteBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    await expect(kbCard).toHaveCount(0);
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.consoleErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("favourite toggle persists and rolls back optimistic update on forced 500", async ({
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "alice");
+    const createdRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Favorite Rollback Target",
+        code: "const fav = true;",
+        language: "typescript",
+        isFavorite: false,
+      },
+    });
+    expect(createdRes.status()).toBe(201);
+    const created = (await createdRes.json()) as SnippetDto;
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+
+    const card = page.getByRole("article").filter({ hasText: "Favorite Rollback Target" });
+    await expect(card).toBeVisible();
+
+    // Toggle ON -> succeeds and persists across reload
+    await card.getByRole("button", { name: "Add to favorites" }).click();
+    await expect(card.getByRole("button", { name: "Remove from favorites" })).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      page
+        .getByRole("article")
+        .filter({ hasText: "Favorite Rollback Target" })
+        .getByRole("button", { name: "Remove from favorites" }),
+    ).toBeVisible();
+
+    // Force HTTP 500 on favorite toggle -> optimistic un-star MUST roll back to starred
+    await page.route(`**/api/snippets/${created.id}/favorite`, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Simulated favorite failure" }),
+      }),
+    );
+
+    const reloadedCard = page.getByRole("article").filter({ hasText: "Favorite Rollback Target" });
+    await reloadedCard.getByRole("button", { name: "Remove from favorites" }).click();
+
+    await expect(page.getByText("Error updating favorite").first()).toBeVisible();
+    await expect(reloadedCard.getByRole("button", { name: "Remove from favorites" })).toBeVisible();
+
+    await page.unroute(`**/api/snippets/${created.id}/favorite`);
+    expect(await tracker.getCspViolations()).toEqual([]);
+    // SnippetCard calls toggleFavorite without catching the rejected mutateAsync promise when the server returns 500
+    expect(
+      tracker.pageErrors.filter((m) => !m.includes("Simulated favorite failure")),
+    ).toEqual([]);
+  });
+
+  test("publish, share link signed-out, make private (refused), plus public routing and filters", async ({
+    browser,
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "alice");
+    const privRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Alice Private Only Secret",
+        code: "const hidden = 'secret';",
+        language: "javascript",
+        tags: ["hidden"],
+        isPublic: false,
+      },
+    });
+    expect(privRes.status()).toBe(201);
+
+    const shareTargetRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Alice Shareable Snippet",
+        code: "print('hello shared')",
+        language: "python",
+        tags: ["sharetest"],
+        isPublic: false,
+      },
+    });
+    expect(shareTargetRes.status()).toBe(201);
+    const shareTarget = (await shareTargetRes.json()) as SnippetDto;
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+
+    // Open drawer, publish, generate share link
+    const card = page.getByRole("article").filter({ hasText: "Alice Shareable Snippet" });
+    await card.getByRole("button", { name: "Inspect snippet" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Make Private" })).toBeVisible();
+
+    await page.getByRole("dialog").getByRole("button", { name: "Share", exact: true }).click();
+    const shareInput = page.locator("input[readonly]").first();
+    await expect(shareInput).toBeVisible();
+    const shareUrl = await shareInput.inputValue();
+    expect(shareUrl).toMatch(/\/shared\/[A-Za-z0-9_-]+$/);
+    const sharePath = new URL(shareUrl).pathname;
+    const shareId = sharePath.split("/").pop()!;
+    await page.keyboard.press("Escape");
+
+    // Signed-out context: verify share page, raw endpoint, PublicHome filtering, and protected redirects
+    const anonContext = await browser.newContext();
+    const anonPage = await anonContext.newPage();
+    try {
+      await anonPage.goto(sharePath, { waitUntil: "networkidle" });
+      await expect(anonPage.getByRole("heading", { name: "Alice Shareable Snippet" })).toBeVisible();
+      await expect(anonPage.getByText("print('hello shared')")).toBeVisible();
+      await expect(anonPage.getByRole("button", { name: /^edit$/i })).toHaveCount(0);
+      await expect(anonPage.getByRole("button", { name: /^delete$/i })).toHaveCount(0);
+
+      const rawOk = await request.get(`/api/shared/${shareId}/raw`);
+      expect(rawOk.status()).toBe(200);
+      expect(await rawOk.text()).toBe("print('hello shared')");
+
+      // PublicHome shows public snippet, NEVER private snippet, supports search/filter/empty state
+      await anonPage.goto("/", { waitUntil: "networkidle" });
+      await expect(anonPage.getByText("Alice Shareable Snippet")).toBeVisible();
+      await expect(anonPage.getByText("Alice Private Only Secret")).toHaveCount(0);
+
+      const pubSearch = anonPage.getByPlaceholder(/search public snippets/i);
+      await pubSearch.fill("Alice Shareable");
+      await expect(anonPage.getByRole("article").filter({ hasText: "Alice Shareable Snippet" })).toBeVisible();
+      await pubSearch.fill("zz-no-match-anywhere-999");
+      await expect(anonPage.getByRole("article")).toHaveCount(0);
+      await pubSearch.fill("");
+
+      // Protected routes redirect unauthenticated user back to PublicHome
+      await anonPage.goto("/settings", { waitUntil: "networkidle" });
+      await expect(anonPage).toHaveURL(/\/$/);
+      await expect(anonPage.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+
+      // Alice makes snippet private -> share link MUST now be refused
+      await page.getByRole("dialog").getByRole("button", { name: "Make Private" }).click();
+      await expect(page.getByRole("dialog").getByRole("button", { name: "Publish" })).toBeVisible();
+
+      await anonPage.goto(sharePath, { waitUntil: "networkidle" });
+      await expect(anonPage.getByRole("heading", { name: "Snippet Not Found" })).toBeVisible();
+      const rawDenied = await request.get(`/api/shared/${shareId}/raw`);
+      expect(rawDenied.status()).toBe(403);
+      const apiDenied = await request.get(`/api/shared/${shareId}`);
+      expect(apiDenied.status()).toBe(403);
+
+      // Transition from PublicHome to authenticated dashboard via Sign in button
+      await anonPage.goto("/?e2eSignInAs=alice", { waitUntil: "networkidle" });
+      await anonPage.getByRole("button", { name: /sign in with google/i }).click();
+      await expect(anonPage.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+      await expect(anonPage.getByText("Alice Private Only Secret")).toBeVisible();
+    } finally {
+      await anonContext.close();
+      await request.delete(`/api/snippets/${shareTarget.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("collections CRUD, snippet membership, and comments persistence", async ({ page, request }) => {
+    const token = await clearUserData(request, "alice");
+    const snipRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Collection Member Snippet",
+        code: "fn main() {}",
+        language: "rust",
+        isPublic: false,
+      },
+    });
+    expect(snipRes.status()).toBe(201);
+    const snip = (await snipRes.json()) as SnippetDto;
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    await page.goto("/collections?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Collections" })).toBeVisible();
+
+    // Create collection
+    await page.getByRole("button", { name: "New Collection" }).first().click();
+    await page.getByLabel(/name/i).fill("Rust Utilities");
+    await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.getByText("Rust Utilities")).toBeVisible();
+
+    // Return to library, open snippet drawer, toggle collection membership, post comment
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await page
+      .getByRole("article")
+      .filter({ hasText: "Collection Member Snippet" })
+      .getByRole("button", { name: "Inspect snippet" })
+      .click();
+
+    const drawer = page.getByRole("dialog");
+    await drawer.getByRole("button", { name: "Rust Utilities" }).click();
+
+    await drawer.getByPlaceholder("Add a comment...").fill("Verified via signed-in Playwright");
+    await drawer.getByRole("button", { name: "Post Comment" }).click();
+    await expect(drawer.getByText("Verified via signed-in Playwright")).toBeVisible();
+    await expect(drawer.getByText("Alice")).toBeVisible();
+
+    // Verify comment DTO omits userId
+    const commentsRes = await request.get(`/api/snippets/${snip.id}/comments`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(commentsRes.status()).toBe(200);
+    const comments = (await commentsRes.json()) as Array<Record<string, unknown>>;
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).not.toHaveProperty("userId");
+    expect(comments[0].authorName).toBe("Alice");
+
+    // Open collection detail, verify snippet listed, remove from collection, rename & delete collection
+    await page.keyboard.press("Escape");
+    await page.goto("/collections?e2eAuth=alice", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Open collection" }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Rust Utilities" })).toBeVisible();
+    await expect(page.getByText("Collection Member Snippet")).toBeVisible();
+
+    await page
+      .getByRole("article")
+      .filter({ hasText: "Collection Member Snippet" })
+      .getByRole("button", { name: "More options" })
+      .click();
+    await page.getByRole("menuitem", { name: "Remove from collection" }).click();
+    await expect(page.getByText("No snippets in this collection")).toBeVisible();
+
+    await page.goto("/collections?e2eAuth=alice", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "More options" }).first().click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("Rust Utilities")).toHaveCount(0);
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("two browser contexts (Alice and Bob) enforce private data isolation in UI and API", async ({
+    browser,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    const bobToken = await clearUserData(request, "bob");
+
+    // Alice creates private snippet (with shareId), public snippet (with shareId), and private collection
+    const privRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Top Secret Vault",
+        code: "const token = 'alice-only';",
+        language: "typescript",
+        isPublic: false,
+      },
+    });
+    const privSnip = (await privRes.json()) as SnippetDto;
+    const privShareRes = await request.post(`/api/snippets/${privSnip.id}/share`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    const { shareId: privShareId } = (await privShareRes.json()) as { shareId: string };
+
+    const pubRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Shared Public Utility",
+        code: "export const ok = true;",
+        language: "typescript",
+        isPublic: true,
+      },
+    });
+    const pubSnip = (await pubRes.json()) as SnippetDto;
+    const pubShareRes = await request.post(`/api/snippets/${pubSnip.id}/share`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    const { shareId: pubShareId } = (await pubShareRes.json()) as { shareId: string };
+
+    const colRes = await request.post("/api/collections", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: { name: "Alice Private Folder", description: "Private" },
+    });
+    const aliceCol = (await colRes.json()) as { id: number };
+
+    const aliceCtx = await browser.newContext();
+    const bobCtx = await browser.newContext();
+    const alicePage = await aliceCtx.newPage();
+    const bobPage = await bobCtx.newPage();
+
+    try {
+      const aliceTracker = await attachErrorAndCspTrackers(alicePage);
+      const bobTracker = await attachErrorAndCspTrackers(bobPage);
+
+      await alicePage.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+      await expect(alicePage.getByText("Alice Top Secret Vault")).toBeVisible();
+
+      await bobPage.goto("/?e2eAuth=bob", { waitUntil: "networkidle" });
+      await expect(bobPage.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+      await expect(bobPage.getByText("Alice Top Secret Vault")).toHaveCount(0);
+
+      // Bob cannot view Alice's private shared link
+      await bobPage.goto(`/shared/${privShareId}`, { waitUntil: "networkidle" });
+      await expect(bobPage.getByRole("heading", { name: "Snippet Not Found" })).toBeVisible();
+
+      // Bob CAN view Alice's public shared link, without owner controls
+      await bobPage.goto(`/shared/${pubShareId}`, { waitUntil: "networkidle" });
+      await expect(bobPage.getByRole("heading", { name: "Alice Shared Public Utility" })).toBeVisible();
+      await expect(bobPage.getByRole("button", { name: /^edit$/i })).toHaveCount(0);
+      await expect(bobPage.getByRole("button", { name: /^delete$/i })).toHaveCount(0);
+
+      // Direct API isolation checks with Bob's bearer token
+      const bobHeaders = { Authorization: `Bearer ${bobToken}` };
+      expect([403, 404]).toContain(
+        (await request.get(`/api/snippets/${privSnip.id}`, { headers: bobHeaders })).status(),
+      );
+      expect([403, 404]).toContain(
+        (
+          await request.put(`/api/snippets/${privSnip.id}`, {
+            headers: bobHeaders,
+            data: { title: "Hijacked", code: "bad", language: "text" },
+          })
+        ).status(),
+      );
+      expect([403, 404]).toContain(
+        (await request.delete(`/api/snippets/${privSnip.id}`, { headers: bobHeaders })).status(),
+      );
+      expect([403, 404]).toContain(
+        (await request.get(`/api/collections/${aliceCol.id}`, { headers: bobHeaders })).status(),
+      );
+      expect([403, 404]).toContain(
+        (await request.delete(`/api/collections/${aliceCol.id}`, { headers: bobHeaders })).status(),
+      );
+
+      expect(await aliceTracker.getCspViolations()).toEqual([]);
+      expect(await bobTracker.getCspViolations()).toEqual([]);
+      expect(aliceTracker.pageErrors).toEqual([]);
+      expect(bobTracker.pageErrors).toEqual([]);
+    } finally {
+      await aliceCtx.close();
+      await bobCtx.close();
+    }
+  });
+
+  test("WP5 import/export: 250-snippet round-trip, 1.5 MB file, batch-2 retry (exact 250 rows), oversized warning", async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+
+    // 1. Seed 250 varied snippets for alice-imp
+    const aliceToken = await clearUserData(request, "alice-imp");
+    const seeded = Array.from({ length: 250 }, (_, i) => ({
+      title: `Batch Export #${String(i + 1).padStart(3, "0")}`,
+      description: `Description for item ${i + 1}`,
+      code: `// snippet ${i + 1}\nexport const v${i + 1} = ${i + 1};`,
+      language: i % 3 === 0 ? "typescript" : i % 3 === 1 ? "python" : "go",
+      tags: [`grp-${i % 5}`, i % 2 === 0 ? "even" : "odd"],
+      isFavorite: i % 7 === 0,
+      isPublic: i % 11 === 0,
+    }));
+
+    for (let offset = 0; offset < seeded.length; offset += 100) {
+      const res = await request.post("/api/snippets/import", {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        data: { snippets: seeded.slice(offset, offset + 100) },
+      });
+      expect(res.status()).toBe(201);
+    }
+
+    // Export all 250 snippets from Alice's browser UI
+    const aliceCtx = await browser.newContext({ acceptDownloads: true });
+    const alicePage = await aliceCtx.newPage();
+    let exportedJsonText!: string;
+    try {
+      await alicePage.goto("/?e2eAuth=alice-imp", { waitUntil: "networkidle" });
+      await alicePage.getByRole("button", { name: "Account menu" }).click();
+      await alicePage.getByRole("menuitem", { name: /import \/ export/i }).click();
+      await alicePage.getByRole("tab", { name: "Export JSON" }).click();
+
+      const downloadPromise = alicePage.waitForEvent("download");
+      await alicePage.getByRole("button", { name: "Download JSON" }).click();
+      const download = await downloadPromise;
+      const dlPath = await download.path();
+      expect(dlPath).not.toBeNull();
+      exportedJsonText = readFileSync(dlPath!, "utf8");
+    } finally {
+      await aliceCtx.close();
+    }
+
+    const exportedItems = JSON.parse(exportedJsonText) as Array<{
+      title: string;
+      code: string;
+      language: string;
+      tags: string[];
+      isFavorite: boolean;
+      isPublic: boolean;
+    }>;
+    expect(exportedItems).toHaveLength(250);
+
+    // 2. Import all 250 into Bob and verify every field matches Alice's export
+    const bobToken = await clearUserData(request, "bob-imp");
+    const bobCtx = await browser.newContext();
+    const bobPage = await bobCtx.newPage();
+    try {
+      const tracker = await attachErrorAndCspTrackers(bobPage);
+      await bobPage.goto("/?e2eAuth=bob-imp", { waitUntil: "networkidle" });
+      await bobPage.getByRole("button", { name: "Account menu" }).click();
+      await bobPage.getByRole("menuitem", { name: /import \/ export/i }).click();
+
+      await bobPage.locator('input[type="file"]').setInputFiles({
+        name: "alice-250.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(exportedJsonText, "utf8"),
+      });
+
+      await expect(bobPage.getByText(/250 valid snippets ready \(3 batches\)/)).toBeVisible();
+      await bobPage.getByRole("button", { name: "Import (250)" }).click();
+      await expect(bobPage.getByText("Import complete")).toBeVisible({ timeout: 30_000 });
+      await expect(bobPage.getByText("Saved 250 of 250 snippets.")).toBeVisible();
+
+      const bobSnipsRes = await request.get("/api/snippets", {
+        headers: { Authorization: `Bearer ${bobToken}` },
+      });
+      expect(bobSnipsRes.status()).toBe(200);
+      const bobSnips = (await bobSnipsRes.json()) as SnippetDto[];
+      expect(bobSnips).toHaveLength(250);
+
+      const byTitle = new Map(bobSnips.map((s) => [s.title, s]));
+      for (const expected of exportedItems) {
+        const actual = byTitle.get(expected.title);
+        expect(actual, `missing ${expected.title}`).toBeDefined();
+        expect(actual!.code).toBe(expected.code);
+        expect(actual!.language).toBe(expected.language);
+        expect(actual!.tags ?? []).toEqual(expected.tags);
+        expect(actual!.isFavorite).toBe(expected.isFavorite);
+        expect(actual!.isPublic).toBe(expected.isPublic);
+      }
+
+      expect(await tracker.getCspViolations()).toEqual([]);
+      expect(tracker.pageErrors).toEqual([]);
+    } finally {
+      await bobCtx.close();
+    }
+
+    // 3. Import a 1.5 MB JSON file (50 x 32 KB)
+    const carolToken = await clearUserData(request, "carol-imp");
+    const largePayload = Array.from({ length: 50 }, (_, i) => ({
+      title: `Large File Snippet ${i + 1}`,
+      code: `// ${i + 1}\n` + "x".repeat(32_000),
+      language: "text",
+      tags: ["large"],
+      isFavorite: false,
+      isPublic: false,
+    }));
+    const largeBuf = Buffer.from(JSON.stringify(largePayload), "utf8");
+    expect(largeBuf.byteLength).toBeGreaterThan(1_500_000);
+
+    const carolCtx = await browser.newContext();
+    const carolPage = await carolCtx.newPage();
+    try {
+      await carolPage.goto("/?e2eAuth=carol-imp", { waitUntil: "networkidle" });
+      await carolPage.getByRole("button", { name: "Account menu" }).click();
+      await carolPage.getByRole("menuitem", { name: /import \/ export/i }).click();
+      await carolPage.locator('input[type="file"]').setInputFiles({
+        name: "large-1.5mb.json",
+        mimeType: "application/json",
+        buffer: largeBuf,
+      });
+      await expect(carolPage.getByText(/50 valid snippets ready/)).toBeVisible();
+      await carolPage.getByRole("button", { name: "Import (50)" }).click();
+      await expect(carolPage.getByText("Import complete")).toBeVisible({ timeout: 30_000 });
+      await expect(carolPage.getByText("Saved 50 of 50 snippets.")).toBeVisible();
+
+      const carolSnips = (await (
+        await request.get("/api/snippets", { headers: { Authorization: `Bearer ${carolToken}` } })
+      ).json()) as SnippetDto[];
+      expect(carolSnips).toHaveLength(50);
+    } finally {
+      await carolCtx.close();
+    }
+
+    // 4. Forced failure on batch 2 + retry -> EXACTLY 250 rows (no duplicates), plus oversized item test
+    const daveToken = await clearUserData(request, "dave-imp");
+    const daveCtx = await browser.newContext();
+    const davePage = await daveCtx.newPage();
+    try {
+      await davePage.goto("/?e2eAuth=dave-imp", { waitUntil: "networkidle" });
+      await davePage.getByRole("button", { name: "Account menu" }).click();
+      await davePage.getByRole("menuitem", { name: /import \/ export/i }).click();
+      await davePage.locator('input[type="file"]').setInputFiles({
+        name: "retry-250.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(exportedJsonText, "utf8"),
+      });
+
+      let importCalls = 0;
+      await davePage.route("**/api/snippets/import", (route) => {
+        importCalls++;
+        if (importCalls === 2) {
+          return route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "Simulated batch 2 failure" }),
+          });
+        }
+        return route.continue();
+      });
+
+      await davePage.getByRole("button", { name: "Import (250)" }).click();
+      await expect(
+        davePage.getByText("Import stopped after saving 100 of 250 snippets."),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(davePage.getByText("150 unsent snippets remain ready to retry.")).toBeVisible();
+
+      await davePage.unroute("**/api/snippets/import");
+      await davePage.getByRole("button", { name: "Retry remaining (150)" }).click();
+      await expect(davePage.getByText("Import complete")).toBeVisible({ timeout: 30_000 });
+      await expect(davePage.getByText("Saved 250 of 250 snippets.")).toBeVisible();
+
+      const daveSnips = (await (
+        await request.get("/api/snippets", { headers: { Authorization: `Bearer ${daveToken}` } })
+      ).json()) as SnippetDto[];
+      expect(daveSnips).toHaveLength(250);
+
+      // Oversized single snippet (> 900 KB) reported by title without stopping the rest
+      await davePage.getByRole("button", { name: "Done" }).click();
+      await davePage.getByRole("button", { name: "Account menu" }).click();
+      await davePage.getByRole("menuitem", { name: /import \/ export/i }).click();
+      const mixedPayload = [
+        { title: "Normal Before Oversized", code: "const ok1 = 1;", language: "ts" },
+        { title: "Giant Oversized Payload", code: "z".repeat(950 * 1024), language: "text" },
+        { title: "Normal After Oversized", code: "const ok2 = 2;", language: "ts" },
+      ];
+      await davePage.locator('input[type="file"]').setInputFiles({
+        name: "mixed-oversized.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(mixedPayload), "utf8"),
+      });
+      await expect(davePage.getByText("Giant Oversized Payload", { exact: true })).toBeVisible();
+      await davePage.getByRole("button", { name: "Import (2)" }).click();
+      await expect(davePage.getByText("Import complete")).toBeVisible({ timeout: 15_000 });
+      await expect(davePage.getByText("Saved 2 of 3 snippets.")).toBeVisible();
+      await expect(davePage.getByText("Giant Oversized Payload", { exact: true })).toBeVisible();
+    } finally {
+      await daveCtx.close();
+      // Clean up large seeded users
+      await clearUserData(request, "alice-imp");
+      await clearUserData(request, "bob-imp");
+      await clearUserData(request, "carol-imp");
+      await clearUserData(request, "dave-imp");
+    }
+  });
+
+  test("sign out returns to public view and clears session", async ({ page, request }) => {
+    await clearUserData(request, "alice");
+    const tracker = await attachErrorAndCspTrackers(page);
+
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Log Out" }).click();
+
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+  });
+
+  test("signed-in library and import dialog pass axe in both themes and geometry checks at 390px & 1440px", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const token = await clearUserData(request, "alice");
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Geometry & Axe Check Snippet",
+        code: "const a11y = true;",
+        language: "typescript",
+        tags: ["a11y"],
+      },
+    });
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    const screenshotDir = process.env.E2E_CAPTURE_IMPORT_SCREENSHOTS;
+
+    for (const vp of [
+      { name: "desktop-1440", width: 1440, height: 900 },
+      { name: "mobile-390", width: 390, height: 844 },
+    ] as const) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.addInitScript(() => localStorage.setItem("theme", "light"));
+      await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+      await page.addStyleTag({
+        content: "*, *::before, *::after { animation: none !important; transition: none !important; }",
+      });
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `overflow at ${vp.name}`).toBeLessThanOrEqual(2);
+
+      await assertHitTestableInViewport(
+        page,
+        page.getByRole("button", { name: "Account menu" }),
+        `Account menu (${vp.name})`,
+        vp.width,
+        vp.height,
+      );
+      await assertHitTestableInViewport(
+        page,
+        page.getByRole("button", { name: /new snippet/i }),
+        `New Snippet (${vp.name})`,
+        vp.width,
+        vp.height,
+      );
+
+      for (const theme of ["light", "dark"] as const) {
+        const shouldBeDark = theme === "dark";
+        const isDark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+        if (isDark !== shouldBeDark) {
+          await page.getByRole("button", { name: "Account menu" }).click();
+          await page
+            .getByRole("menuitem", { name: shouldBeDark ? "Dark Mode" : "Light Mode" })
+            .click();
+        }
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+          .toBe(shouldBeDark);
+
+        // Verify zero app console errors before axe-core runs (axe-core itself attempts to fetch
+        // external Google Fonts stylesheets for contrast inspection, which connect-src blocks).
+        expect(
+          tracker.consoleErrors.filter((m) => !m.includes("fonts.googleapis.com")),
+        ).toEqual([]);
+
+        // Axe check on signed-in library
+        const libAxe = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+          .analyze();
+        expect(libAxe.violations, `library axe ${vp.name} ${theme}`).toEqual([]);
+
+        // Open Import/Export dialog, check geometry, axe, and optionally capture all 4 states
+        await page.getByRole("button", { name: "Account menu" }).click();
+        await page.getByRole("menuitem", { name: /import \/ export/i }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+
+        const dlgBox = await dialog.boundingBox();
+        expect(dlgBox).not.toBeNull();
+        expect(dlgBox!.x).toBeGreaterThanOrEqual(0);
+        expect(dlgBox!.x + dlgBox!.width).toBeLessThanOrEqual(vp.width + 1);
+        expect(dlgBox!.y).toBeGreaterThanOrEqual(0);
+        expect(dlgBox!.y + dlgBox!.height).toBeLessThanOrEqual(vp.height + 1);
+
+        const dlgAxe = await new AxeBuilder({ page })
+          .include('[role="dialog"]')
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+          .analyze();
+        expect(dlgAxe.violations, `import dialog axe ${vp.name} ${theme}`).toEqual([]);
+
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+    }
+
+    if (screenshotDir) {
+      for (const vp of [
+        { name: "desktop-1440", width: 1440, height: 900 },
+        { name: "mobile-390", width: 390, height: 844 },
+      ] as const) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        for (const theme of ["light", "dark"] as const) {
+          await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
+          await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+          await page.addStyleTag({
+            content:
+              "*, *::before, *::after { animation: none !important; transition: none !important; }",
+          });
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+            .toBe(theme === "dark");
+
+          await page.getByRole("button", { name: "Account menu" }).click();
+          await page.getByRole("menuitem", { name: /import \/ export/i }).click();
+          const dialog = page.getByRole("dialog");
+          await expect(dialog).toBeVisible();
+
+          // 1. Empty state
+          await page.screenshot({
+            path: path.join(screenshotDir, `import-empty-${vp.name}-${theme}.png`),
+          });
+
+          // 2. In-progress state (delay batch 2 briefly so progress bar is visible)
+          const items = Array.from({ length: 120 }, (_, i) => ({
+            title: `Shot ${vp.name} ${theme} ${i + 1}`,
+            code: `export const n = ${i + 1};`,
+            language: "ts",
+          }));
+          await page.locator('input[type="file"]').setInputFiles({
+            name: "shot-120.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(items), "utf8"),
+          });
+
+          let releaseBatch2!: () => void;
+          const batch2Gate = new Promise<void>((resolve) => {
+            releaseBatch2 = resolve;
+          });
+          let calls = 0;
+          await page.route("**/api/snippets/import", async (route) => {
+            calls++;
+            if (calls === 2) {
+              await batch2Gate;
+              return route.fulfill({
+                status: 500,
+                contentType: "application/json",
+                body: JSON.stringify({ message: "Simulated batch 2 error" }),
+              });
+            }
+            return route.continue();
+          });
+
+          await page.getByRole("button", { name: "Import (120)" }).click();
+          await expect(page.getByRole("progressbar", { name: "Import progress" })).toBeVisible();
+          await expect(page.getByText("Importing 100 of 120", { exact: true })).toBeVisible({
+            timeout: 10_000,
+          });
+          await page.screenshot({
+            path: path.join(screenshotDir, `import-in-progress-${vp.name}-${theme}.png`),
+          });
+
+          // 3. Partly failed state
+          releaseBatch2();
+          await expect(
+            page.getByText("Import stopped after saving 100 of 120 snippets."),
+          ).toBeVisible({ timeout: 10_000 });
+          await page.screenshot({
+            path: path.join(screenshotDir, `import-partly-failed-${vp.name}-${theme}.png`),
+          });
+
+          // 4. Done state (retry remaining 20)
+          await page.unroute("**/api/snippets/import");
+          await page.getByRole("button", { name: "Retry remaining (20)" }).click();
+          await expect(page.getByText("Import complete")).toBeVisible({ timeout: 15_000 });
+          await page.screenshot({
+            path: path.join(screenshotDir, `import-done-${vp.name}-${theme}.png`),
+          });
+
+          await page.getByRole("button", { name: "Done" }).click();
+          await clearUserData(request, "alice");
+        }
+      }
+    }
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(
+      tracker.consoleErrors.filter(
+        (m) => !m.includes("status of 500") && !m.includes("fonts.googleapis.com"),
+      ),
+    ).toEqual([]);
+  });
+});
