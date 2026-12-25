@@ -2,10 +2,14 @@ import { QueryClient, type QueryFunction, type QueryKey } from "@tanstack/react-
 import { auth } from "@/lib/firebase";
 import { isDemoMode } from "@/demo/demoMode";
 
+import { ApiError } from "@/lib/apiError";
+
+export { ApiError };
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    throw new ApiError(res.status, `${res.status}: ${text}`);
   }
 }
 
@@ -91,14 +95,14 @@ export async function apiRequest<T = unknown>(
   if (contentType?.includes("application/json")) {
     const json = await res.json();
     if (!res.ok) {
-      throw new Error(json.message || `API error: ${res.status}`);
+      throw new ApiError(res.status, json.message || `API error: ${res.status}`);
     }
     return json as T;
   }
 
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+    throw new ApiError(res.status, `${res.status}: ${text.slice(0, 200)}`);
   }
   throw new Error("Unexpected non-JSON response: " + text.slice(0, 200));
 }

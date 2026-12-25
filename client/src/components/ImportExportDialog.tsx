@@ -15,7 +15,15 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
 import { downloadSnippetsExport } from "@/lib/exportSnippets";
-import { Download, AlertCircle, Upload, CheckCircle2 } from "lucide-react";
+import {
+  buildImportBatches,
+  parseImportPreview,
+  runBatchedImport,
+  type CleanImportItem,
+  type ImportBatchResponse,
+  type ImportProgress,
+} from "@/lib/importBatcher";
+import { Download, AlertCircle, Upload, CheckCircle2, AlertTriangle } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 
 interface ImportExportDialogProps {
@@ -23,49 +31,19 @@ interface ImportExportDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-interface CleanImportItem {
-  title: string;
-  code: string;
-  language: string;
-  description: string;
-  tags: string[];
-  isFavorite: boolean;
-  isPublic: boolean;
+interface CompletedSummary {
+  saved: number;
+  totalAttempted: number;
+  skippedIssues: Array<{ title: string; reason: string }>;
 }
 
-function parseImportPreview(raw: string): {
-  valid: CleanImportItem[];
-  skipped: number;
-  error: string | null;
-} {
-  if (!raw.trim()) return { valid: [], skipped: 0, error: null };
-  try {
-    const parsed = JSON.parse(raw);
-    const items = Array.isArray(parsed) ? parsed : [parsed];
-    const valid: CleanImportItem[] = [];
-    let skipped = 0;
-
-    for (const item of items) {
-      if (!item || typeof item !== "object" || typeof item.code !== "string" || !item.code.trim()) {
-        skipped++;
-        continue;
-      }
-      valid.push({
-        title: typeof item.title === "string" && item.title.trim() ? item.title.trim() : "Untitled Snippet",
-        code: item.code,
-        language: typeof item.language === "string" && item.language.trim() ? item.language.trim() : "text",
-        description: typeof item.description === "string" ? item.description : "",
-        tags: Array.isArray(item.tags)
-          ? item.tags.filter((t: unknown): t is string => typeof t === "string")
-          : [],
-        isFavorite: item.isFavorite === true,
-        isPublic: item.isPublic === true,
-      });
-    }
-    return { valid, skipped, error: null };
-  } catch {
-    return { valid: [], skipped: 0, error: "Invalid JSON format." };
-  }
+interface PartialFailureState {
+  savedSoFar: number;
+  totalAttempted: number;
+  remainingCount: number;
+  errorMessage: string;
+  noResponse: boolean;
+  skippedIssues: Array<{ title: string; reason: string }>;
 }
 
 export default function ImportExportDialog({ open, onOpenChange }: ImportExportDialogProps) {
@@ -79,11 +57,33 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
   const [dragging, setDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [partialFailure, setPartialFailure] = useState<PartialFailureState | null>(null);
+  const [completed, setCompleted] = useState<CompletedSummary | null>(null);
+  const [retryQueue, setRetryQueue] = useState<CleanImportItem[] | null>(null);
 
   const preview = useMemo(() => parseImportPreview(importData), [importData]);
+  const batchPlan = useMemo(() => buildImportBatches(preview.valid), [preview.valid]);
+
+  const sendableCount = retryQueue
+    ? retryQueue.length
+    : batchPlan.batches.reduce((sum, batch) => sum + batch.length, 0);
+
+  const resetImportRunState = () => {
+    setError(null);
+    setProgress(null);
+    setPartialFailure(null);
+    setCompleted(null);
+    setRetryQueue(null);
+  };
+
+  const handleImportDataChange = (value: string) => {
+    resetImportRunState();
+    setImportData(value);
+  };
 
   const loadFile = async (file: File) => {
-    setError(null);
+    resetImportRunState();
     if (file.size > 5 * 1024 * 1024) {
       setError("File exceeds 5 MB limit.");
       return;
@@ -101,29 +101,104 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
 
   const handleImport = async () => {
     setError(null);
+    setCompleted(null);
+
     if (!user) {
       setError("You must be logged in to import snippets.");
       return;
     }
-    if (preview.error || preview.valid.length === 0) {
+
+    const isRetry = retryQueue !== null && retryQueue.length > 0;
+    const plan = isRetry ? buildImportBatches(retryQueue) : batchPlan;
+    const priorSaved = isRetry && partialFailure ? partialFailure.savedSoFar : 0;
+    const priorIssues = isRetry && partialFailure ? partialFailure.skippedIssues : [];
+    const totalAttempted =
+      isRetry && partialFailure
+        ? partialFailure.totalAttempted
+        : plan.batches.reduce((sum, batch) => sum + batch.length, 0) + plan.oversized.length;
+
+    if (!isRetry && (preview.error || preview.valid.length === 0)) {
       setError(preview.error || "No valid snippets found to import.");
       return;
     }
 
+    const oversizedIssues = isRetry
+      ? []
+      : plan.oversized.map((item) => ({
+          title: item.title,
+          reason: `Too large for a single request (${Math.ceil(item.bytes / 1024)} KB > 900 KB limit)`,
+        }));
+
+    if (plan.batches.length === 0) {
+      setCompleted({
+        saved: priorSaved,
+        totalAttempted,
+        skippedIssues: [...priorIssues, ...oversizedIssues],
+      });
+      return;
+    }
+
+    const batchTotal = plan.batches.reduce((sum, b) => sum + b.length, 0);
+    setIsLoading(true);
+    setPartialFailure(null);
+    setProgress({
+      processed: priorSaved,
+      total: priorSaved + batchTotal,
+      saved: priorSaved,
+    });
+
     try {
-      setIsLoading(true);
-      const result = await apiRequest<{ message?: string }>("POST", "/api/snippets/import", {
-        snippets: preview.valid,
-      });
-      invalidateSnippetQueries(queryClient);
-      toast({
-        title: "Snippets Imported",
-        description: result.message || `Imported ${preview.valid.length} snippets.`,
-      });
-      onOpenChange(false);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to import snippets";
-      setError(`${msg}. Please try again.`);
+      const outcome = await runBatchedImport(
+        plan.batches,
+        (batch) =>
+          apiRequest<ImportBatchResponse>("POST", "/api/snippets/import", {
+            snippets: batch,
+          }),
+        (p) => {
+          setProgress({
+            processed: priorSaved + p.processed,
+            total: priorSaved + p.total,
+            saved: priorSaved + p.saved,
+          });
+        },
+      );
+
+      const cumulativeSaved = priorSaved + outcome.savedCount;
+      const allIssues = [...priorIssues, ...oversizedIssues, ...outcome.failedItems];
+
+      if (cumulativeSaved > 0) {
+        invalidateSnippetQueries(queryClient);
+      }
+
+      if (outcome.stoppedError) {
+        setRetryQueue(outcome.remaining);
+        setImportData(JSON.stringify(outcome.remaining, null, 2));
+        setPartialFailure({
+          savedSoFar: cumulativeSaved,
+          totalAttempted,
+          remainingCount: outcome.remaining.length,
+          errorMessage: outcome.stoppedError,
+          noResponse: outcome.noResponse,
+          skippedIssues: allIssues,
+        });
+        toast({
+          title: "Import stopped early",
+          description: `Saved ${cumulativeSaved} snippets. ${outcome.remaining.length} unsent snippets remain.`,
+          variant: "destructive",
+        });
+      } else {
+        setRetryQueue(null);
+        setPartialFailure(null);
+        setCompleted({
+          saved: cumulativeSaved,
+          totalAttempted,
+          skippedIssues: allIssues,
+        });
+        toast({
+          title: "Snippets Imported",
+          description: `Imported ${cumulativeSaved} of ${totalAttempted} snippets.`,
+        });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -155,17 +230,19 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       setImportData("");
-      setError(null);
       setDragging(false);
+      resetImportRunState();
     }
     onOpenChange(nextOpen);
   };
 
   const shownError = error || (importData.trim() ? preview.error : null);
+  const progressPct =
+    progress && progress.total > 0 ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : 0;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[540px]">
+      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Import / Export Library</DialogTitle>
           <DialogDescription>
@@ -175,71 +252,200 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
 
         <Tabs defaultValue="import" value={activeTab} onValueChange={setActiveTab} className="pt-2">
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="import">Import JSON</TabsTrigger>
-            <TabsTrigger value="export">Export JSON</TabsTrigger>
+            <TabsTrigger value="import" disabled={isLoading}>
+              Import JSON
+            </TabsTrigger>
+            <TabsTrigger value="export" disabled={isLoading}>
+              Export JSON
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="import" className="pt-4 space-y-4">
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={`cursor-pointer rounded-lg border-2 border-dashed p-4 text-center transition-colors ${
-                dragging
-                  ? "border-primary bg-primary/10"
-                  : "border-border hover:border-primary/50 hover:bg-muted/40"
-              }`}
-            >
-              <Upload className="mx-auto mb-1.5 h-6 w-6 text-muted-foreground" />
-              <p className="text-sm font-medium text-foreground">
-                Drop a `.json` file here or click to browse
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Accepts CodePatchwork JSON exports (array or single snippet object)
-              </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) loadFile(file);
-                }}
-              />
-            </div>
+            {completed ? (
+              <div
+                role="status"
+                className="space-y-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm"
+              >
+                <div className="flex items-start gap-2.5 text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-semibold">Import complete</p>
+                    <p className="mt-0.5 text-xs">
+                      Saved {completed.saved} of {completed.totalAttempted}{" "}
+                      {completed.totalAttempted === 1 ? "snippet" : "snippets"}.
+                    </p>
+                  </div>
+                </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="importData">Or paste JSON directly</Label>
-              <Textarea
-                id="importData"
-                placeholder='[{"title": "Helper", "language": "typescript", "code": "..."}]'
-                value={importData}
-                onChange={(e) => setImportData(e.target.value)}
-                rows={7}
-                className="font-mono text-xs"
-              />
-            </div>
-
-            {importData.trim() && !preview.error && (
-              <div className="flex items-center gap-2 rounded-md bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>
-                  {preview.valid.length} valid {preview.valid.length === 1 ? "snippet" : "snippets"} ready
-                  {preview.skipped > 0 ? ` (${preview.skipped} skipped — missing code)` : ""}
-                </span>
+                {completed.skippedIssues.length > 0 && (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                    <p className="font-semibold mb-1">
+                      Skipped {completed.skippedIssues.length}{" "}
+                      {completed.skippedIssues.length === 1 ? "snippet" : "snippets"}:
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {completed.skippedIssues.slice(0, 8).map((item, idx) => (
+                        <li key={`${item.title}-${idx}`}>
+                          <span className="font-medium">{item.title}</span> — {item.reason}
+                        </li>
+                      ))}
+                      {completed.skippedIssues.length > 8 && (
+                        <li>and {completed.skippedIssues.length - 8} more</li>
+                      )}
+                    </ul>
+                  </div>
+                )}
               </div>
-            )}
+            ) : (
+              <>
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={handleDrop}
+                  onClick={() => !isLoading && fileInputRef.current?.click()}
+                  className={`cursor-pointer rounded-lg border-2 border-dashed p-4 text-center transition-colors ${
+                    dragging
+                      ? "border-primary bg-primary/10"
+                      : "border-border hover:border-primary/50 hover:bg-muted/40"
+                  } ${isLoading ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  <Upload className="mx-auto mb-1.5 h-6 w-6 text-muted-foreground" />
+                  <p className="text-sm font-medium text-foreground">
+                    Drop a `.json` file here or click to browse
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Accepts CodePatchwork JSON exports (large libraries are sent in batches automatically)
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) loadFile(file);
+                    }}
+                  />
+                </div>
 
-            {shownError && (
-              <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{shownError}</span>
-              </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="importData">
+                    {retryQueue ? `Unsent snippets remaining (${retryQueue.length})` : "Or paste JSON directly"}
+                  </Label>
+                  <Textarea
+                    id="importData"
+                    placeholder='[{"title": "Helper", "language": "typescript", "code": "..."}]'
+                    value={importData}
+                    onChange={(e) => handleImportDataChange(e.target.value)}
+                    disabled={isLoading}
+                    rows={6}
+                    className="font-mono text-xs"
+                  />
+                </div>
+
+                {isLoading && progress && (
+                  <div role="status" className="space-y-2 rounded-md border border-border bg-muted/40 p-3">
+                    <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                      <span>
+                        Importing {progress.processed} of {progress.total}
+                      </span>
+                      <span>{progressPct}%</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label="Import progress"
+                      aria-valuenow={progress.processed}
+                      aria-valuemin={0}
+                      aria-valuemax={progress.total}
+                      className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className="h-full bg-primary transition-all duration-150"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {!isLoading && !partialFailure && importData.trim() && !preview.error && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 rounded-md bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>
+                        {sendableCount} valid {sendableCount === 1 ? "snippet" : "snippets"} ready
+                        {batchPlan.batches.length > 1 ? ` (${batchPlan.batches.length} batches)` : ""}
+                        {preview.skipped > 0 ? ` · ${preview.skipped} skipped (missing code)` : ""}
+                      </span>
+                    </div>
+
+                    {batchPlan.oversized.length > 0 && (
+                      <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                          <p className="font-semibold">
+                            {batchPlan.oversized.length}{" "}
+                            {batchPlan.oversized.length === 1 ? "snippet exceeds" : "snippets exceed"} the 900 KB
+                            request limit and will be skipped:
+                          </p>
+                          <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                            {batchPlan.oversized.slice(0, 5).map((item) => (
+                              <li key={`${item.index}-${item.title}`}>
+                                <span className="font-medium">{item.title}</span> (
+                                {Math.ceil(item.bytes / 1024)} KB)
+                              </li>
+                            ))}
+                            {batchPlan.oversized.length > 5 && (
+                              <li>and {batchPlan.oversized.length - 5} more</li>
+                            )}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {partialFailure && (
+                  <div
+                    role="alert"
+                    className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div className="space-y-1">
+                        <p className="font-semibold">
+                          Import stopped after saving {partialFailure.savedSoFar} of{" "}
+                          {partialFailure.totalAttempted} snippets.
+                        </p>
+                        <p>{partialFailure.errorMessage}</p>
+                        {partialFailure.noResponse && (
+                          <p className="font-medium">
+                            The interrupted batch failed without a server response and may or may not have
+                            been saved.
+                          </p>
+                        )}
+                        <p>
+                          {partialFailure.remainingCount} unsent{" "}
+                          {partialFailure.remainingCount === 1 ? "snippet remains" : "snippets remain"} ready
+                          to retry.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {shownError && !partialFailure && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{shownError}</span>
+                  </div>
+                )}
+              </>
             )}
           </TabsContent>
 
@@ -253,7 +459,10 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive"
+              >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{error}</span>
               </div>
@@ -262,20 +471,36 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
         </Tabs>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          {activeTab === "import" ? (
-            <Button
-              onClick={handleImport}
-              disabled={preview.valid.length === 0 || Boolean(preview.error) || isLoading}
-            >
-              {isLoading ? "Importing..." : `Import (${preview.valid.length})`}
-            </Button>
+          {completed ? (
+            <Button onClick={() => handleOpenChange(false)}>Done</Button>
           ) : (
-            <Button onClick={handleExport} disabled={isLoading}>
-              {isLoading ? "Exporting..." : "Download JSON"}
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isLoading}>
+                Cancel
+              </Button>
+              {activeTab === "import" ? (
+                <Button
+                  onClick={handleImport}
+                  disabled={
+                    (sendableCount === 0 && batchPlan.oversized.length === 0) ||
+                    Boolean(preview.error) ||
+                    isLoading
+                  }
+                >
+                  {isLoading
+                    ? progress
+                      ? `Importing ${progress.processed} of ${progress.total}...`
+                      : "Importing..."
+                    : retryQueue
+                      ? `Retry remaining (${retryQueue.length})`
+                      : `Import (${sendableCount})`}
+                </Button>
+              ) : (
+                <Button onClick={handleExport} disabled={isLoading}>
+                  {isLoading ? "Exporting..." : "Download JSON"}
+                </Button>
+              )}
+            </>
           )}
         </DialogFooter>
       </DialogContent>
