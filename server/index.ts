@@ -6,7 +6,7 @@ import path from "path";
 import { initializeApp, cert } from "firebase-admin/app";
 import express, { Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
-import { setupVite, serveStatic } from "./vite";
+import { serveStatic } from "./static";
 import { apiLimiter, authLimiter, writeLimiter } from "./middleware/rateLimit";
 import { CSP_REPORT_PATH, createCspReportRouter, installSecurityHeaders } from "./middleware/csp";
 import logger from "./logger";
@@ -93,6 +93,7 @@ app.use((req, res, next) => {
   });
 
   if (app.get("env") === "development") {
+    const { setupVite } = await import("./viteDev");
     await setupVite(app, server);
   } else {
     serveStatic(app);

@@ -70,11 +70,12 @@ describe("CI workflow triggers, jobs, and supply-chain pins", () => {
     expect(ci).not.toMatch(/:\s*write\b/);
   });
 
-  it("runs npm audit and scripts/build-release-assets.sh in Release dry run & production install", () => {
+  it("runs npm audit, scripts/build-release-assets.sh, and prod-install-smoke.sh in Release dry run & production install", () => {
     const dryRun = job(ci, "release-dry-run");
     expect(dryRun).toContain("name: Release dry run & production install");
     expect(dryRun).toContain("npm audit --omit=dev");
     expect(dryRun).toContain("scripts/build-release-assets.sh");
+    expect(dryRun).toContain("scripts/prod-install-smoke.sh");
   });
 });
 
