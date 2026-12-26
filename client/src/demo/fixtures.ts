@@ -318,6 +318,58 @@ LIMIT 20;
   ),
 ];
 
+/** Synthetic public snippets by other authors that appear only in /demo/explore. */
+export const DEMO_COMMUNITY_SNIPPETS: DemoSnippet[] = [
+  snippet(
+    101,
+    "Rate-limit token bucket",
+    "Compact in-memory token bucket for throttling background jobs.",
+    "typescript",
+    ["rate-limit", "algorithms"],
+    `export class TokenBucket {
+  private tokens: number;
+  private last = Date.now();
+  constructor(private readonly cap: number, private readonly perSec: number) {
+    this.tokens = cap;
+  }
+  take(cost = 1): boolean {
+    const now = Date.now();
+    this.tokens = Math.min(this.cap, this.tokens + ((now - this.last) / 1000) * this.perSec);
+    this.last = now;
+    if (this.tokens < cost) return false;
+    this.tokens -= cost;
+    return true;
+  }
+}
+`,
+    { isPublic: true, views: 92, updatedHoursAgo: 4 },
+  ),
+  snippet(
+    102,
+    "Safe SQLite online backup",
+    "Create a consistent snapshot without stopping writers.",
+    "bash",
+    ["sqlite", "ops"],
+    `set -euo pipefail
+sqlite3 app.db ".backup 'app-backup.db'"
+sqlite3 app-backup.db "PRAGMA integrity_check;"
+`,
+    { isPublic: true, views: 57, updatedHoursAgo: 18 },
+  ),
+  snippet(
+    103,
+    "Exhaustive switch helper",
+    "Fail type-checking when a discriminated union gains a new member.",
+    "typescript",
+    ["typescript", "types"],
+    `export function assertNever(value: never): never {
+  throw new Error(\`Unhandled case: \${JSON.stringify(value)}\`);
+}
+`,
+    { isPublic: true, views: 41, updatedHoursAgo: 46 },
+  ),
+];
+
 export const DEMO_COLLECTIONS: DemoCollection[] = [
   {
     id: 1,

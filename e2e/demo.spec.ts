@@ -149,4 +149,29 @@ test.describe("No-login demo (/demo)", () => {
       .analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
   });
+
+  test("WP6: supports Private/Public tabs and /demo/explore with community snippets and zero API calls", async ({
+    page,
+  }) => {
+    const apiCalls = trackApiRequests(page);
+    await page.goto("/demo", { waitUntil: "networkidle" });
+
+    const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+    await visNav.getByRole("link", { name: /Private/ }).click();
+    await expect(page).toHaveURL(/\/demo\/?\?visibility=private/);
+    await expect(page.getByRole("article").first()).toBeVisible();
+    await expect(page.getByText("Only you can see these.")).toBeVisible();
+
+    await visNav.getByRole("link", { name: /Public/ }).click();
+    await expect(page).toHaveURL(/\/demo\/?\?visibility=public/);
+    await expect(page.getByRole("article").first()).toBeVisible();
+
+    await page.locator("aside").first().getByRole("link", { name: "Public gallery" }).click();
+    await expect(page).toHaveURL(/\/demo\/explore$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Public gallery" })).toBeVisible();
+    // Community snippet that only exists in the gallery
+    await expect(page.getByText("Rate-limit token bucket")).toBeVisible();
+
+    expect(apiCalls).toEqual([]);
+  });
 });

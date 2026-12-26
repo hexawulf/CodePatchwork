@@ -2134,4 +2134,67 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       }
     }
   });
+
+  test("WP6: command palette finds the 60th snippet, shows Private/Public sublabel, and navigates to Private, Public, and Public gallery", async ({
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "alice-wp6");
+    // Create the target first so it is the oldest (index 60+ in updatedAt DESC order).
+    const firstRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "Sixtieth Needle Snippet",
+        code: "export const needle = 60;",
+        language: "typescript",
+        tags: ["needle"],
+        isPublic: false,
+      },
+    });
+    expect(firstRes.status()).toBe(201);
+
+    const filler = Array.from({ length: 60 }, (_, i) => ({
+      title: `Filler Snippet ${String(i + 1).padStart(2, "0")}`,
+      code: `export const f = ${i + 1};`,
+      language: "javascript",
+      tags: ["filler"],
+      isPublic: i % 2 === 0,
+    }));
+    const impRes = await request.post("/api/snippets/import", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { snippets: filler },
+    });
+    expect(impRes.status()).toBe(201);
+
+    try {
+      await page.goto("/?e2eAuth=alice-wp6", { waitUntil: "networkidle" });
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog");
+      const input = palette.getByPlaceholder(/jump to snippet/i);
+      await expect(input).toBeVisible();
+
+      // Must find the 61st snippet (fails on 4930380 where slice(0, 50) ran before filter)
+      await input.fill("Sixtieth Needle Snippet");
+      const itemBtn = palette.getByRole("button", { name: /Sixtieth Needle Snippet/ });
+      await expect(itemBtn).toBeVisible();
+      await expect(itemBtn).toContainText("Private");
+
+      // Navigation commands: Go to Private, Go to Public, Public gallery
+      await input.fill("Go to Private");
+      await palette.getByRole("button", { name: /Go to Private/ }).click();
+      await expect(page).toHaveURL(/visibility=private/);
+
+      await page.keyboard.press("Control+k");
+      await page.getByRole("dialog").getByPlaceholder(/jump to snippet/i).fill("Go to Public");
+      await page.getByRole("dialog").getByRole("button", { name: /Go to Public/ }).click();
+      await expect(page).toHaveURL(/visibility=public/);
+
+      await page.keyboard.press("Control+k");
+      await page.getByRole("dialog").getByPlaceholder(/jump to snippet/i).fill("Public gallery");
+      await page.getByRole("dialog").getByRole("button", { name: /Public gallery/ }).click();
+      await expect(page).toHaveURL(/\/explore$/);
+    } finally {
+      await clearUserData(request, "alice-wp6");
+    }
+  });
 });
