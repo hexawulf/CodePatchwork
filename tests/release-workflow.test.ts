@@ -49,4 +49,15 @@ describe("release workflow gate and publish contract", () => {
     expect(publish).not.toMatch(/(?:tar|zip).*dist|dist.*(?:tar|zip)/i);
     expect(publish).not.toContain("npm run build");
   });
+
+  it("CICD-002 / CICD-003: publishes from the release environment, with a signed tag and without a cache", () => {
+    expect(job("publish")).toMatch(/^ {4}environment: release$/m);
+    for (const name of ["verify", "publish"]) {
+      const text = job(name);
+      expect(text, name).toContain("https://github.com/hexawulf.gpg");
+      expect(text, name).toContain("package-manager-cache: false");
+      expect(text, name).not.toMatch(/^\s+cache:/m);
+    }
+    expect(read("scripts/verify-release.sh")).toMatch(/RELEASE_KEY_FINGERPRINT:-[0-9A-F]{40}\}/);
+  });
 });

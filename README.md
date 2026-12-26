@@ -60,7 +60,7 @@ Light mode, taken from the read-only [demo](https://codepatchwork.com/demo).
 - **Persisted Preferences** — Light / Dark / System theme, 5 Prism syntax themes, monospace font selector, tab width (2/4/8), line numbers, word wrap, and default layout.
 - **Collections & Batched Import/Export** — Collections with live counts, per-collection JSON export, and drag-and-drop JSON import with automatic batching, progress, and resumable retry.
 - **Public Sharing & Raw Endpoint** — Public share pages (`/shared/:shareId`) with server-side OpenGraph `<meta>` injection plus plain-text raw endpoints (`GET /api/shared/:shareId/raw`).
-- **Hardened Runtime & CI** — Enforcing CSP without `'unsafe-eval'`, Firebase Admin token verification, ownership checks, rate limiting, lean `--omit=dev` production runtime, and signed-in Playwright E2E coverage.
+- **Hardened Runtime & CI** — Enforcing CSP without `'unsafe-inline'` or `'unsafe-eval'` scripts, Firebase Admin token verification, ownership checks, rate limiting, lean `--omit=dev` production runtime, and signed-in Playwright E2E coverage.
 
 ## Tech Stack
 
@@ -90,7 +90,7 @@ Requires **Node.js 24.12+**, **PostgreSQL**, and a Firebase project with Google 
 ```bash
 git clone https://github.com/hexawulf/CodePatchwork.git
 cd CodePatchwork
-npm ci
+npm ci --ignore-scripts
 cp .env.example .env   # fill in DATABASE_URL, GOOGLE_APPLICATION_CREDENTIALS, VITE_FIREBASE_*
 npm run db:push
 psql "$DATABASE_URL" -f scripts/add-v2-indexes.sql
@@ -102,7 +102,7 @@ npm run dev
 Build first, then switch to a lean production install:
 
 ```bash
-npm ci
+npm ci --ignore-scripts
 npm run check
 npm test
 npm run build

@@ -118,6 +118,8 @@ export default function DemoApp() {
     () => ({
       user: { id: "demo", email: null, displayName: "Demo visitor", photoURL: null },
       loading: false,
+      problem: null,
+      retry: async () => {},
       isAuthenticated: true,
       signIn,
       signOut: async () => leaveDemo(),

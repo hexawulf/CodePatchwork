@@ -79,6 +79,22 @@ describe("CI workflow triggers, jobs, and supply-chain pins", () => {
   });
 });
 
+describe("dependency install and update policy", () => {
+  it("DEPS-002: never runs dependency install scripts, in the workflows or in the documented build", () => {
+    for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", "README.md", "docs/DEVELOPMENT.md"]) {
+      const installs = read(file).split("\n").filter((line) => /^\s*(run: )?npm ci\b/.test(line));
+      expect(installs.length, file).toBeGreaterThan(0);
+      for (const line of installs) expect(line, file).toContain("--ignore-scripts");
+    }
+  });
+
+  it("DEPS-001: Dependabot waits a week in every ecosystem", () => {
+    const config = read(".github/dependabot.yml");
+    const count = (re: RegExp) => [...config.matchAll(re)].length;
+    expect(count(/^ {4}cooldown:\n {6}default-days: 7$/gm)).toBe(count(/package-ecosystem:/g));
+  });
+});
+
 describe("CI secrets scan job", () => {
   const secrets = job(ci, "secrets");
 

@@ -14,7 +14,13 @@ if (!fs.existsSync(logDir)) {
   }
 }
 
-const fileTransport = new transports.File({ filename: logFile });
+const fileTransport = new transports.File({
+  filename: logFile,
+  // At most 50 MB: codepatchwork.log is the current file, codepatchwork1.log the one before it.
+  maxsize: 10_000_000,
+  maxFiles: 5,
+  tailable: true,
+});
 
 fileTransport.on("error", (err) => {
   console.error("File transport error:", err.message);

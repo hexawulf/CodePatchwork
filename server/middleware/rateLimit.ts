@@ -9,26 +9,50 @@ export const apiLimiter: RequestHandler = rateLimit({
   limit: 300,
   standardHeaders: "draft-8",
   legacyHeaders: false,
-  skip: (req) => skipInTest() || req.path === "/health" || req.path === "/api/health",
+  skip: (req) => skipInTest() || /^\/(api\/)?health\/?$/i.test(req.path),
   message: { message: "Too many requests, please try again later." },
 });
 
-/** Tighter limiter for auth token exchange endpoints. */
+/**
+ * Limiter for failed sign-ins. Every page load of a signed-in user exchanges a token, and ID tokens
+ * are signed and cannot be guessed, so good requests do not count: otherwise a few people behind one
+ * address would lock each other out.
+ */
 export const authLimiter: RequestHandler = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 30,
+  limit: 200,
+  skipSuccessfulRequests: true,
   standardHeaders: "draft-8",
   legacyHeaders: false,
   skip: skipInTest,
   message: { message: "Too many authentication requests, please try again later." },
 });
 
-/** Limiter for state-changing API requests (POST / PUT / DELETE). */
+/** Limiter for state-changing API requests. The token exchange changes nothing the user can see. */
 export const writeLimiter: RequestHandler = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 120,
   standardHeaders: "draft-8",
   legacyHeaders: false,
-  skip: (req) => skipInTest() || !["POST", "PUT", "PATCH", "DELETE"].includes(req.method),
+  skip: (req) =>
+    skipInTest() ||
+    !["POST", "PUT", "PATCH", "DELETE"].includes(req.method) ||
+    /^\/(api\/)?auth\/user\/?$/i.test(req.path),
   message: { message: "Too many write requests, please try again later." },
+});
+
+/**
+ * Limiter for the database lookup behind share pages. Over the limit the page is still served, only
+ * without the snippet's title and description in its link preview.
+ */
+export const sharePageLimiter: RequestHandler = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: false,
+  legacyHeaders: false,
+  skip: skipInTest,
+  handler: (_req, res, next) => {
+    res.locals.skipShareLookup = true;
+    next();
+  },
 });

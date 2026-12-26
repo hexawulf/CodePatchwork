@@ -21,7 +21,9 @@ import {
   type ViewMode,
 } from "@/contexts/PreferencesContext";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { isDemoMode } from "@/demo/demoMode";
 import CodeBlock from "@/components/CodeBlock";
+import DeleteAccountSection from "@/components/DeleteAccountSection";
 import { Moon, Sun, User, FileText, RotateCcw } from "lucide-react";
 
 const PREVIEW_SAMPLE = `export function greet(name: string): string {
@@ -236,6 +238,8 @@ export default function Settings() {
             <p className="text-xs text-muted-foreground">
               Profile and authentication are managed via your Google account.
             </p>
+
+            {!isDemoMode() && <DeleteAccountSection />}
           </TabsContent>
         </Tabs>
       </div>

@@ -1,7 +1,17 @@
 # gitleaks fingerprints (commit:file:rule:line) of findings that are already in public history.
-# Both come from commit cc94751 (2025-06-23), where ecosystem.config.cjs briefly held a database
-# password and a session secret; the next commit (5cae514) removed them. History is not rewritten,
-# so these are ignored here and the credentials must be treated as rotated by the operator.
+# History is not rewritten, so they are listed here one by one.
 # Never add a fingerprint for a finding in the current tree.
+#
+# A former database password, in four files of commits 62eccf4 (2025-05-19) and cc94751 (2025-06-23).
+# It was changed on 2026-12-26 and no longer works. The session secret next to it is not used any more.
 cc947516e29ed72c40d2cfa773a02f4242ddd5e0:ecosystem.config.cjs:generic-api-key:13
 cc947516e29ed72c40d2cfa773a02f4242ddd5e0:ecosystem.config.cjs:generic-api-key:16
+cc947516e29ed72c40d2cfa773a02f4242ddd5e0:ecosystem.config.cjs:url-credentials:10
+62eccf463e6c4d55bae29e3c4e212cfa4935e3fa:test_db_connection.js:url-credentials:5
+62eccf463e6c4d55bae29e3c4e212cfa4935e3fa:test_db_lowercase.js:url-credentials:6
+62eccf463e6c4d55bae29e3c4e212cfa4935e3fa:server/test-db.js:url-credentials:5
+# Placeholders, and the password of a throwaway CI database.
+62eccf463e6c4d55bae29e3c4e212cfa4935e3fa:db-export/README.md:url-credentials:47
+62eccf463e6c4d55bae29e3c4e212cfa4935e3fa:db_migration.sh:url-credentials:121
+82a902fabb417f9469cc5cedd25d6237fd30f677:.github/workflows/ci.yml:url-credentials:83
+82a902fabb417f9469cc5cedd25d6237fd30f677:.github/workflows/ci.yml:url-credentials:88

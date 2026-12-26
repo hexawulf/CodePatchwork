@@ -4,11 +4,11 @@ dotenv.config({ quiet: true });
 import fs from "fs";
 import path from "path";
 import { initializeApp, cert } from "firebase-admin/app";
-import express, { Request, Response, NextFunction } from "express";
+import { getAuth } from "firebase-admin/auth";
+import { createApp, installErrorHandler } from "./app";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
-import { apiLimiter, authLimiter, writeLimiter } from "./middleware/rateLimit";
-import { CSP_REPORT_PATH, createCspReportRouter, installSecurityHeaders } from "./middleware/csp";
+import { errorInfo } from "./logFields";
 import logger from "./logger";
 
 if (process.env.NODE_ENV === "production") {
@@ -46,68 +46,33 @@ if (credentialsEnv) {
   process.exit(1);
 }
 
-/* ── 2. Express setup ─────────────────────────────────────────── */
-const app = express();
-app.set("trust proxy", 1);
-app.disable("x-powered-by");
-// CSP violation reports have their own tiny body limit and rate limit, so they are mounted
-// before the global JSON parser and the /api limiters.
-app.use(CSP_REPORT_PATH, createCspReportRouter());
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: false }));
+/* ── 2. Middleware, routes and boot ───────────────────────────── */
+const app = createApp();
 
-/* ── 3. Helmet security headers (enforcing CSP without unsafe-eval + stricter report-only probe) ── */
-installSecurityHeaders(app, {
-  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
-  // CSP_ALLOW_EVAL=on is the rollback switch to restore 'unsafe-eval' without a rebuild.
-  allowEval: process.env.CSP_ALLOW_EVAL === "on",
-  // CSP_REPORT_ONLY=off is the rollback switch for the report-only policy.
-  reportOnly: process.env.CSP_REPORT_ONLY !== "off",
-});
+/**
+ * Every signed-in request needs the account lookup behind the revocation check. Say at start-up when
+ * the service account may not do it, instead of answering 503 later.
+ */
+async function checkUserLookup(): Promise<void> {
+  try {
+    await getAuth().getUsers([{ uid: "startup-check" }]);
+    logger.info("Firebase user lookup works");
+  } catch (err: unknown) {
+    logger.error("Firebase user lookup failed; signed-in requests will be answered with 503", errorInfo(err));
+  }
+}
 
-/* ── 4. Ensure API responses are always JSON + rate limiting ──── */
-app.use("/api", (_req, res, next) => {
-  res.setHeader("Content-Type", "application/json");
-  next();
-});
-app.use("/api", apiLimiter);
-app.use("/api/auth", authLimiter);
-app.use("/api", writeLimiter);
-
-/* ── 5. Request logging ───────────────────────────────────────── */
-app.use((req, res, next) => {
-  const t0 = Date.now();
-  res.on("finish", () => {
-    if (req.path.startsWith("/api")) {
-      const ms = Date.now() - t0;
-      logger.info(`${req.method} ${req.path} ${res.statusCode} ${ms}ms`);
-    }
-  });
-  next();
-});
-
-/* ── 6. Route registration + boot ─────────────────────────────── */
 (async () => {
   const server = await registerRoutes(app);
 
-  app.use((err: Error & { status?: number }, req: Request, res: Response, _next: NextFunction) => {
-    logger.error(`${req.method} ${req.path}:`, err.stack || err);
-    if (!res.headersSent) {
-      res.status(err.status || 500).json({
-        message:
-          process.env.NODE_ENV === "production"
-            ? "Internal server error"
-            : err.message || "Internal server error",
-      });
-    }
-  });
-
-  if (app.get("env") === "development") {
+  // Only when asked for by name: an unset NODE_ENV must not start the Vite dev server.
+  if (process.env.NODE_ENV === "development") {
     const { setupVite } = await import("./viteDev");
     await setupVite(app, server);
   } else {
     serveStatic(app);
   }
+  installErrorHandler(app);
 
   const port = Number(process.env.PORT) || 3001;
   // Loopback only: nginx on the same host is the only client. Set HOST to override.
@@ -115,6 +80,7 @@ app.use((req, res, next) => {
   server.listen({ host, port, reusePort: true }, () => {
     logger.info(`Serving on ${host}:${port}`);
   });
+  if (process.env.NODE_ENV !== "test") void checkUserLookup();
 
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down gracefully`);
@@ -127,6 +93,9 @@ app.use((req, res, next) => {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
 })().catch((error) => {
-  logger.error("Failed to start server:", error);
+  logger.error("Failed to start server", {
+    ...errorInfo(error),
+    reason: error instanceof Error ? error.message : String(error),
+  });
   process.exit(1);
 });

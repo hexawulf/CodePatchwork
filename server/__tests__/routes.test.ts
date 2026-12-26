@@ -18,15 +18,30 @@ const state = vi.hoisted(() => ({
   usage: null as any,
 }));
 
+const firebase = vi.hoisted(() => ({
+  keysDown: false,
+  lookupDown: false,
+  lookups: 0,
+  rejected: new Map<string, string>(),
+  signedInAgo: 5,
+  name: null as string | null,
+}));
+
 vi.mock("firebase-admin/auth", () => ({
   getAuth: () => ({
-    verifyIdToken: async (token: string) => {
-      if (typeof token !== "string" || !token.startsWith("token-")) {
-        throw new Error("bad token");
-      }
+    verifyIdToken: async (token: string, checkRevoked = false) => {
+      const fail = (code: string, message = "token text") => Object.assign(new Error(message), { code });
+      if (firebase.keysDown) throw fail("auth/argument-error", "Error fetching public keys for Google certs: timeout");
+      if (typeof token !== "string" || !token.startsWith("token-")) throw fail("auth/argument-error");
       const uid = token.slice("token-".length);
+      if (checkRevoked) {
+        firebase.lookups++;
+        if (firebase.lookupDown) throw fail("auth/insufficient-permission");
+        if (firebase.rejected.has(uid)) throw fail(firebase.rejected.get(uid)!);
+      }
       const email_verified = !uid.startsWith("unverified");
-      return { uid, email: `${uid}@example.test`, email_verified, name: uid, picture: null };
+      const auth_time = Math.floor(Date.now() / 1000) - firebase.signedInAgo;
+      return { uid, email: `${uid}@example.test`, email_verified, name: firebase.name ?? uid, picture: null, auth_time };
     },
   }),
 }));
@@ -61,6 +76,7 @@ vi.mock("../storage", () => {
       state.users.set(u.id, row);
       return row;
     },
+    deleteUser: async (id: string) => void state.users.delete(id),
     getSnippets: async (f: any = {}) => {
       let list = [...state.snippets.values()].filter(
         (s) =>
@@ -182,7 +198,7 @@ vi.mock("../storage", () => {
     getCommentsBySnippetId: async (snippetId: number) =>
       [...state.comments.values()]
         .filter((c) => c.snippetId === snippetId)
-        .map(({ userId, ...c }) => ({ ...c, authorName: userId ? `name-of-${userId}` : "Anonymous" })),
+        .map((c) => ({ ...c, displayName: c.userId ? `name-of-${c.userId}` : null })),
     createComment: async (c: any) => {
       const row = { id: state.nextId++, ...c };
       state.comments.set(row.id, row);
@@ -199,6 +215,10 @@ vi.mock("../storage", () => {
 });
 
 import { registerRoutes } from "../routes";
+import logger from "../logger";
+import { accountRef } from "../logFields";
+import { cleanDisplayName } from "../routes/helpers";
+import { forgetAccountChecks } from "../middleware/auth";
 import { htmlForPath, injectShareMeta, pathnameFromOriginalUrl, setCanonical, stripStaticIntro } from "../static";
 
 const ALICE = { Authorization: "Bearer token-alice" };
@@ -221,6 +241,12 @@ beforeEach(() => {
   state.usage = null;
   db.fail = false;
   db.busy = false;
+
+  Object.assign(firebase, { keysDown: false, lookupDown: false, lookups: 0, signedInAgo: 5, name: null });
+  firebase.rejected.clear();
+  forgetAccountChecks();
+  vi.mocked(logger.info).mockClear();
+  vi.mocked(logger.error).mockClear();
 
   state.users.set("alice", { id: "alice", email: "alice@example.test", displayName: "Alice" });
   state.users.set("bob", { id: "bob", email: "bob@example.test", displayName: "Bob" });
@@ -426,7 +452,11 @@ describe("comments (CP-03)", () => {
 
   it("delete enforces comment ownership", async () => {
     const app = await makeApp();
-    expect((await request(app).delete("/api/comments/51").set(ALICE)).status).toBe(403);
+    // Neither the author nor the owner of the snippet
+    state.users.set("carol", { id: "carol", displayName: "Carol" });
+    const carol = { Authorization: "Bearer token-carol" };
+    expect((await request(app).delete("/api/comments/51").set(carol)).status).toBe(403);
+    expect((await request(app).delete("/api/comments/51")).status).toBe(401);
     expect((await request(app).delete("/api/comments/51").set(BOB)).status).toBe(204);
     expect(state.comments.has(51)).toBe(false);
   });
@@ -1146,5 +1176,175 @@ describe("security audit 2026-12-26", () => {
     const anon = await request(app).get("/api/public/snippets");
     expect(anon.headers["cache-control"]).toBeUndefined();
     expect(anon.headers.vary).toMatch(/Authorization/i);
+  });
+});
+
+describe("security audit 2026-12-26, batch 2", () => {
+  const audits = () => vi.mocked(logger.info).mock.calls.filter(([m]) => (m as unknown) === "audit").map((c: any[]) => c[1]);
+  const logged = () =>
+    JSON.stringify([...vi.mocked(logger.info).mock.calls, ...vi.mocked(logger.error).mock.calls]);
+
+  describe("AUTHZ-004 / AUTHN-007: comments", () => {
+    it("lets the owner of the snippet delete a comment of somebody else, but not edit it", async () => {
+      const app = await makeApp();
+      expect((await request(app).put("/api/comments/51").set(ALICE).send({ content: "x" })).status).toBe(403);
+      expect((await request(app).delete("/api/comments/51").set(ALICE)).status).toBe(204);
+      expect(state.comments.has(51)).toBe(false);
+      expect(audits()).toContainEqual(expect.objectContaining({ action: "comment.delete", comment: 51, snippet: 2 }));
+    });
+
+    it("marks comments of the snippet owner and says who may delete", async () => {
+      state.comments.set(52, { id: 52, snippetId: 2, userId: "alice", content: "mine" });
+      state.comments.set(53, { id: 53, snippetId: 2, userId: null, content: "orphan" });
+      const app = await makeApp();
+      const flags = async (who?: object) => {
+        const req = request(app).get("/api/snippets/2/comments");
+        const res = await (who ? req.set(who) : req);
+        return res.body.map((c: any) => [c.id, c.isSnippetOwner, c.canDelete]);
+      };
+      expect(await flags()).toEqual([[51, false, false], [52, true, false], [53, false, false]]);
+      expect(await flags(BOB)).toEqual([[51, false, true], [52, true, false], [53, false, false]]);
+      expect(await flags(ALICE)).toEqual([[51, false, true], [52, true, true], [53, false, true]]);
+    });
+
+    it("never calls an ownerless comment on an ownerless snippet a comment of the owner", async () => {
+      state.snippets.set(2, { ...state.snippets.get(2), userId: null });
+      state.comments.set(53, { id: 53, snippetId: 2, userId: null, content: "orphan" });
+      const res = await request(await makeApp()).get("/api/snippets/2/comments");
+      expect(res.body.every((c: any) => c.isSnippetOwner === false && c.canDelete === false)).toBe(true);
+    });
+
+    it("hides a comment on a snippet that is private now: no edit, but its author may delete it", async () => {
+      state.snippets.set(2, { ...state.snippets.get(2), isPublic: false });
+      state.users.set("carol", { id: "carol", displayName: "Carol" });
+      const app = await makeApp();
+      expect((await request(app).put("/api/comments/51").set(BOB).send({ content: "x" })).status).toBe(404);
+      expect((await request(app).delete("/api/comments/51").set({ Authorization: "Bearer token-carol" })).status).toBe(404);
+      expect((await request(app).delete("/api/comments/51").set(BOB)).status).toBe(204);
+    });
+
+    it("cleans and limits the display name on sign-in and in comments", async () => {
+      firebase.name = `  Al\u202Eice\u0000\u200B  ${"x".repeat(200)}`;
+      const app = await makeApp();
+      const res = await request(app).post("/api/auth/user").send({ idToken: "token-dave" });
+      expect(res.body.displayName).toBe(`Al ice ${"x".repeat(73)}`);
+      expect(cleanDisplayName("\u202E\u200B ")).toBeNull();
+      expect(cleanDisplayName("👩‍💻 Zoë")).toBe("👩‍💻 Zoë");
+      expect(cleanDisplayName("😀".repeat(100))).toBe("😀".repeat(80));
+    });
+  });
+
+  describe("AUTHN-004: disabled and revoked accounts", () => {
+    it.each(["auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"])("refuses %s everywhere", async (code) => {
+      firebase.rejected.set("alice", code);
+      const app = await makeApp();
+      expect((await request(app).get("/api/snippets").set(ALICE)).status).toBe(401);
+      expect((await request(app).post("/api/auth/user").send({ idToken: "token-alice" })).status).toBe(401);
+      // On public routes the caller is anonymous: no access to the own private snippet.
+      expect((await request(app).get("/api/snippets/1").set(ALICE)).status).toBe(404);
+      expect((await request(app).get("/api/public/snippets").set(ALICE)).status).toBe(200);
+      expect(audits()).toContainEqual(expect.objectContaining({ action: "auth.failed", reason: code }));
+    });
+
+    it("asks Firebase once a minute per sign-in and notices a revocation after that", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const app = await makeApp();
+        for (let i = 0; i < 5; i++) expect((await request(app).get("/api/snippets").set(ALICE)).status).toBe(200);
+        expect(firebase.lookups).toBe(1);
+        firebase.rejected.set("alice", "auth/id-token-revoked");
+        vi.setSystemTime(Date.now() + 61_000);
+        firebase.signedInAgo += 61; // the same sign-in
+        expect((await request(app).get("/api/snippets").set(ALICE)).status).toBe(401);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("AUTHN-005: faults on our side are 503, not 401 or signed out", () => {
+    it.each(["lookupDown", "keysDown"] as const)("answers 503 when Firebase cannot be asked (%s)", async (fault) => {
+      firebase[fault] = true;
+      const app = await makeApp();
+      expect((await request(app).get("/api/snippets").set(ALICE)).status).toBe(503);
+      expect((await request(app).get("/api/snippets/1").set(ALICE)).status).toBe(503);
+      expect((await request(app).post("/api/auth/user").send({ idToken: "token-alice" })).status).toBe(503);
+      expect(vi.mocked(logger.error)).toHaveBeenCalled();
+    });
+
+    it("keeps 401 for bad tokens and serves public pages with them", async () => {
+      const app = await makeApp();
+      const bad = { Authorization: "Bearer garbage" };
+      expect((await request(app).get("/api/snippets").set(bad)).status).toBe(401);
+      expect((await request(app).get("/api/public/snippets").set(bad)).status).toBe(200);
+    });
+  });
+
+  describe("LOGIC-004: DELETE /api/auth/me", () => {
+    const confirm = { confirm: "delete my account" };
+
+    it("needs the phrase, a sign-in and a recent one", async () => {
+      const app = await makeApp();
+      expect((await request(app).delete("/api/auth/me").send(confirm)).status).toBe(401);
+      expect((await request(app).delete("/api/auth/me").set(ALICE)).status).toBe(400);
+      expect((await request(app).delete("/api/auth/me").set(ALICE).send({ confirm: "yes" })).status).toBe(400);
+      firebase.signedInAgo = 601;
+      expect((await request(app).delete("/api/auth/me").set(ALICE).send(confirm)).status).toBe(403);
+      expect(state.users.has("alice")).toBe(true);
+    });
+
+    it("deletes the caller only and asks Firebase again on the next request", async () => {
+      const app = await makeApp();
+      expect((await request(app).delete("/api/auth/me").set(ALICE).send(confirm)).status).toBe(204);
+      expect([...state.users.keys()]).toEqual(["bob"]);
+      expect(audits().map((a) => a.action)).toContain("account.delete");
+      firebase.rejected.set("alice", "auth/user-not-found");
+      expect((await request(app).post("/api/auth/user").send({ idToken: "token-alice" })).status).toBe(401);
+      expect(state.users.has("alice")).toBe(false);
+    });
+  });
+
+  it("LOGGING-004: writes one line per security-relevant action, without the UID", async () => {
+    const app = await makeApp();
+    const send = (path: string, body: object) => request(app).post(path).set(ALICE).send(body);
+    await send("/api/auth/user", { idToken: "token-alice" });
+    await send("/api/snippets/1/publish", { isPublic: true });
+    await send("/api/snippets/1/publish", { isPublic: true }); // no change
+    await send("/api/snippets/1/publish", { isPublic: false });
+    await request(app).put("/api/snippets/1").set(ALICE).send({ title: "t", code: "c", language: "go", isPublic: true });
+    await send("/api/snippets/import", { snippets: [{ title: "i", code: "c", isPublic: true }, {}] });
+    await request(app).delete("/api/snippets/2").set(ALICE);
+    expect(audits().map((a) => a.action)).toEqual([
+      "auth.sign-in", "snippet.publish", "snippet.unpublish", "snippet.publish", "snippet.import", "snippet.delete",
+    ]);
+    expect(audits()[4]).toMatchObject({ imported: 1, failed: 1, published: 1 });
+    expect(new Set(audits().map((a) => a.account))).toEqual(new Set([accountRef("alice")]));
+    expect(JSON.stringify(audits())).not.toContain("alice");
+  });
+
+  it("LOGGING-001: logs the class and code of an error, not its message", async () => {
+    db.busy = true;
+    const app = await makeApp();
+    await request(app).get("/api/snippets").set(ALICE);
+    db.busy = false;
+    db.importFail = true;
+    await request(app).post("/api/snippets").set(ALICE).send({ title: "t", code: "SECRET-CODE" });
+    db.importFail = false;
+    expect(vi.mocked(logger.error)).toHaveBeenCalledWith("User lookup failed", expect.objectContaining({ error: "Error" }));
+    expect(logged()).not.toMatch(/violates|SECRET-CODE|timeout exceeded/);
+  });
+
+  it("API-103: asks the database once for many health checks, and again later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const app = await makeApp();
+      expect((await request(app).get("/api/health")).status).toBe(200);
+      db.fail = true;
+      expect((await request(app).get("/api/health")).status).toBe(200); // the answer of a moment ago
+      vi.setSystemTime(Date.now() + 2_001);
+      expect((await request(app).get("/api/health")).status).toBe(503);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

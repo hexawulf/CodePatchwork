@@ -27,8 +27,17 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          package-manager-cache: false
 
-      - name: Verify tag format, main ancestry, package.json, and CHANGELOG
+      - name: Get the signed tag object and the maintainer's public key
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --force --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/maintainer.gpg" https://github.com/hexawulf.gpg
+          gpg --batch --quiet --import "${RUNNER_TEMP}/maintainer.gpg"
+
+      - name: Verify tag signature, format, main ancestry, package.json, and CHANGELOG
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/verify-release.sh "$RELEASE_TAG"
@@ -41,6 +50,7 @@ jobs:
     name: Build, attest, and publish release
     needs: [verify, gate]
     runs-on: ubuntu-24.04
+    environment: release
     timeout-minutes: 30
     permissions:
       contents: write
@@ -57,13 +67,22 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: npm
+          # No cache: CI jobs that run dependency code can write it, and this job holds write tokens.
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Get the signed tag object and the maintainer's public key
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --force --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/maintainer.gpg" https://github.com/hexawulf.gpg
+          gpg --batch --quiet --import "${RUNNER_TEMP}/maintainer.gpg"
 
       - name: Verify tag and extract release notes
         env:

@@ -43,7 +43,9 @@ TEST_DATABASE_URL=postgresql://... npm run test:int
 
 ```
 server/
-├── index.ts         # Server entry point (Express app, Helmet CSP, rate limiting, Vite/static)
+├── index.ts         # Server entry point (Firebase Admin, routes, Vite/static, listen)
+├── app.ts           # Express app: security headers, request log, rate limits, body parsers (in this order), error handler
+├── logger.ts        # Winston; logFields.ts = what may be logged about an error; audit.ts = security-relevant actions
 ├── routes.ts        # Param validation, /api/health, and modular route registration
 ├── routes/          # auth.ts, snippets.ts, collections.ts, comments.ts, helpers.ts
 ├── middleware/      # auth.ts (Firebase token verification), rateLimit.ts, csp.ts (CSP headers + /api/csp-report)

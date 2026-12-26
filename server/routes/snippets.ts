@@ -1,11 +1,15 @@
-import type { Express } from "express";
+import type { Express, Request } from "express";
 import { z } from "zod";
 import { LIMITS } from "@shared/limits";
+import { audit } from "../audit";
+import { isUnstorableText } from "../dbErrors";
+import { errorInfo } from "../logFields";
 import { storage } from "../storage";
 import logger from "../logger";
 import { authMiddleware, optionalAuthMiddleware } from "../middleware/auth";
 import {
   HttpError,
+  UNSTORABLE_TEXT_MESSAGE,
   asyncHandler,
   buildSnippetFilters,
   canViewSnippet,
@@ -29,8 +33,14 @@ function failedTitle(title: unknown): string {
 
 function bumpViewCount(id: number): void {
   storage.incrementSnippetViewCount(id).catch((err: unknown) => {
-    logger.warn(`Failed to increment view count for snippet ${id}:`, err instanceof Error ? err.message : String(err));
+    logger.warn("View count not updated", { snippet: id, ...errorInfo(err) });
   });
+}
+
+/** Log a change of visibility, whichever request made it. */
+function auditVisibility(req: Request, snippet: number, before: boolean | null, after: boolean | null): void {
+  if (Boolean(before) === Boolean(after)) return;
+  audit(req, after ? "snippet.publish" : "snippet.unpublish", { snippet });
 }
 
 export function registerSnippetRoutes(app: Express): void {
@@ -85,6 +95,7 @@ export function registerSnippetRoutes(app: Express): void {
       const success: { id: number; title: string }[] = [];
       const failed: { index: number; title: string; reason: string }[] = [];
       const usage = await storage.getSnippetUsage(userId);
+      const publicBefore = usage.publicSnippets;
 
       for (let i = 0; i < snippets.length; i++) {
         const s = snippets[i];
@@ -127,15 +138,21 @@ export function registerSnippetRoutes(app: Express): void {
           usage.codeBytes += change.codeBytes;
           success.push({ id: created.id, title: created.title });
         } catch (err: unknown) {
-          logger.error("POST /api/snippets/import item error:", err instanceof Error ? err.message : String(err));
+          const unstorable = isUnstorableText(err);
+          if (!unstorable) logger.error("POST /api/snippets/import item failed", errorInfo(err));
           failed.push({
             index: i,
             title: failedTitle(s.title),
-            reason: "Failed to save snippet",
+            reason: unstorable ? UNSTORABLE_TEXT_MESSAGE : "Failed to save snippet",
           });
         }
       }
 
+      audit(req, "snippet.import", {
+        imported: success.length,
+        failed: failed.length,
+        published: usage.publicSnippets - publicBefore,
+      });
       const msg =
         `Successfully imported ${success.length} snippets.` +
         (failed.length > 0 ? ` Failed to import ${failed.length} snippets.` : "");
@@ -182,6 +199,7 @@ export function registerSnippetRoutes(app: Express): void {
         codeBytes: codeBytes(dto.code),
       });
       const snippet = await storage.createSnippet({ ...dto, userId: req.user!.id });
+      auditVisibility(req, snippet.id, false, snippet.isPublic);
       res.status(201).json(toSnippetView(snippet, req.user!.id));
     }),
   );
@@ -198,6 +216,7 @@ export function registerSnippetRoutes(app: Express): void {
         codeBytes: codeBytes(dto.code) - codeBytes(existing.code),
       });
       const updated = await storage.updateSnippet(id, dto);
+      auditVisibility(req, id, existing.isPublic, updated.isPublic);
       res.json(toSnippetView(updated, req.user!.id));
     }),
   );
@@ -209,6 +228,7 @@ export function registerSnippetRoutes(app: Express): void {
       const id = parseId(req.params.id);
       await requireOwnedSnippet(id, req.user!.id);
       await storage.deleteSnippet(id);
+      audit(req, "snippet.delete", { snippet: id });
       res.status(204).send();
     }),
   );
@@ -233,6 +253,7 @@ export function registerSnippetRoutes(app: Express): void {
       const id = parseId(req.params.id);
       const existing = await requireOwnedSnippet(id, req.user!.id, "Not found");
       const shareId = existing.shareId || (await storage.generateShareId(id));
+      if (!existing.shareId) audit(req, "snippet.share", { snippet: id });
       res.json({ shareId });
     }),
   );
@@ -247,6 +268,7 @@ export function registerSnippetRoutes(app: Express): void {
       const { isPublic } = setVisibilitySchema.parse(req.body ?? {});
       await requireQuota(req.user!.id, { publicSnippets: isPublic && !existing.isPublic ? 1 : 0 });
       const updated = await storage.setSnippetPublic(id, isPublic);
+      auditVisibility(req, id, existing.isPublic, updated.isPublic);
       res.json(toSnippetView(updated, req.user!.id));
     }),
   );

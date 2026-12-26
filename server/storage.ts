@@ -7,7 +7,6 @@ import {
   type LibraryMeta,
 } from "@shared/schema";
 import { LIMITS } from "@shared/limits";
-import type { CommentView } from "@shared/types";
 import { eq, and, or, inArray, isNotNull, ilike, sql, desc, asc } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "./db";
@@ -42,9 +41,15 @@ export interface SnippetUsage {
   codeBytes: number;
 }
 
+/** The fields of a shared snippet that its link preview shows. */
+export type SharePreview = Pick<Snippet, "title" | "description" | "language" | "isPublic">;
+
+export type CommentWithAuthor = Comment & { displayName: string | null };
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: InsertUser): Promise<User>;
+  deleteUser(id: string): Promise<void>;
 
   getSnippets(filters?: SnippetFilters): Promise<Snippet[]>;
   getSnippet(id: number): Promise<Snippet | undefined>;
@@ -71,11 +76,12 @@ export interface IStorage {
   removeSnippetFromCollection(collectionId: number, snippetId: number): Promise<void>;
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
+  getSharePreview(shareId: string): Promise<SharePreview | undefined>;
   generateShareId(snippetId: number): Promise<string>;
   setSnippetPublic(snippetId: number, isPublic: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
-  getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;
+  getCommentsBySnippetId(snippetId: number): Promise<CommentWithAuthor[]>;
   createComment(comment: InsertComment): Promise<Comment>;
   updateComment(id: number, comment: Partial<InsertComment>): Promise<Comment>;
   deleteComment(id: number): Promise<void>;
@@ -104,6 +110,26 @@ export class DatabaseStorage implements IStorage {
       })
       .returning();
     return row;
+  }
+
+  /**
+   * Delete the account and everything that belongs to it: snippets with the comments and collection
+   * entries of other people on them, collections, and the user's own comments elsewhere.
+   */
+  async deleteUser(id: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      const ownSnippets = tx.select({ id: snippets.id }).from(snippets).where(eq(snippets.userId, id));
+      const ownCollections = tx.select({ id: collections.id }).from(collections).where(eq(collections.userId, id));
+      await tx
+        .delete(collectionItems)
+        .where(
+          or(inArray(collectionItems.snippetId, ownSnippets), inArray(collectionItems.collectionId, ownCollections)),
+        );
+      await tx.delete(comments).where(or(eq(comments.userId, id), inArray(comments.snippetId, ownSnippets)));
+      await tx.delete(collections).where(eq(collections.userId, id));
+      await tx.delete(snippets).where(eq(snippets.userId, id));
+      await tx.delete(users).where(eq(users.id, id));
+    });
   }
 
   // ─── Snippets ─────────────────────────────────────────────────
@@ -500,6 +526,20 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
+  async getSharePreview(shareId: string): Promise<SharePreview | undefined> {
+    const [row] = await db
+      .select({
+        title: snippets.title,
+        description: snippets.description,
+        language: snippets.language,
+        isPublic: snippets.isPublic,
+      })
+      .from(snippets)
+      .where(eq(snippets.shareId, shareId))
+      .limit(1);
+    return row;
+  }
+
   async generateShareId(snippetId: number): Promise<string> {
     const shareId = newShareId();
     await db.update(snippets).set({ shareId }).where(eq(snippets.id, snippetId));
@@ -530,12 +570,13 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
-  async getCommentsBySnippetId(snippetId: number): Promise<CommentView[]> {
-    const rows = await db
+  async getCommentsBySnippetId(snippetId: number): Promise<CommentWithAuthor[]> {
+    return db
       .select({
         id: comments.id,
         snippetId: comments.snippetId,
         content: comments.content,
+        userId: comments.userId,
         createdAt: comments.createdAt,
         updatedAt: comments.updatedAt,
         displayName: users.displayName,
@@ -544,10 +585,6 @@ export class DatabaseStorage implements IStorage {
       .leftJoin(users, eq(users.id, comments.userId))
       .where(eq(comments.snippetId, snippetId))
       .orderBy(asc(comments.createdAt));
-    return rows.map(({ displayName, ...c }) => ({
-      ...c,
-      authorName: displayName?.trim() || "Anonymous",
-    }));
   }
 
   async createComment(comment: InsertComment): Promise<Comment> {

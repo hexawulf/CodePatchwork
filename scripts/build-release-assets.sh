@@ -19,7 +19,7 @@ mkdir -p "$OUT_DIR"
 TAR_NAME="codepatchwork-${LABEL}.tar.gz"
 SBOM_NAME="codepatchwork-${LABEL}-sbom.cdx.json"
 
-npm sbom --omit=dev --sbom-format=cyclonedx --sbom-type=application > "${OUT_DIR}/${SBOM_NAME}"
+node "$(dirname "$0")/build-sbom.mjs" "${OUT_DIR}/${SBOM_NAME}"
 git archive --format=tar.gz --prefix="codepatchwork-${LABEL}/" --output="${OUT_DIR}/${TAR_NAME}" "$GIT_REF"
 
 if tar -tzf "${OUT_DIR}/${TAR_NAME}" | grep -Eq '^[^/]+/dist(/|$)'; then

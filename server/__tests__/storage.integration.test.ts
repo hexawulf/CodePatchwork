@@ -183,10 +183,9 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     await storage.deleteComment(commentToDelete.id);
     expect(await storage.getComment(commentToDelete.id)).toBeUndefined();
 
-    const views = await storage.getCommentsBySnippetId(pub.id);
-    expect(views.map((c) => c.id)).toEqual([comment.id]);
-    expect(views[0]).not.toHaveProperty("userId");
-    expect(typeof views[0].authorName).toBe("string");
+    const rows = await storage.getCommentsBySnippetId(pub.id);
+    expect(rows.map((c) => c.id)).toEqual([comment.id]);
+    expect(rows[0]).toMatchObject({ userId: uid, displayName: "Integration Tester" });
 
     await storage.deleteSnippet(pub.id);
     expect(await storage.getSnippet(pub.id)).toBeUndefined();
@@ -318,5 +317,67 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     } finally {
       client.release(true);
     }
+  });
+
+  it("LOGIC-004: deleteUser removes everything of that user and nothing else", async () => {
+    const [gone, stays] = [`${uid}-gone`, `${uid}-stays`];
+    const make = async (owner: string) => {
+      await storage.upsertUser({ id: owner, email: null, displayName: owner, photoURL: null });
+      const snippet = await storage.createSnippet({ title: owner, code: "x", language: "go", userId: owner, isPublic: true });
+      const collection = await storage.createCollection({ name: owner, userId: owner });
+      return { snippet, collection };
+    };
+    const a = await make(gone);
+    const b = await make(stays);
+    try {
+      // Both comment on both snippets, and both collect both snippets.
+      for (const s of [a.snippet, b.snippet]) {
+        for (const userId of [gone, stays]) await storage.createComment({ snippetId: s.id, userId, content: userId });
+        for (const c of [a.collection, b.collection]) {
+          await storage.addSnippetToCollection({ collectionId: c.id, snippetId: s.id });
+        }
+      }
+
+      await storage.deleteUser(gone);
+
+      expect(await storage.getUser(gone)).toBeUndefined();
+      expect(await storage.getSnippet(a.snippet.id)).toBeUndefined();
+      expect(await storage.getCollection(a.collection.id)).toBeUndefined();
+      expect(await storage.getCommentsBySnippetId(a.snippet.id)).toEqual([]);
+      expect((await storage.getCommentsBySnippetId(b.snippet.id)).map((c) => c.userId)).toEqual([stays]);
+      expect((await storage.getCollectionSnippets(b.collection.id)).map((s) => s.id)).toEqual([b.snippet.id]);
+      const items = await pool.query(
+        'SELECT 1 FROM "collectionItems" WHERE snippetid = $1 OR collectionid = $2',
+        [a.snippet.id, a.collection.id],
+      );
+      expect(items.rowCount).toBe(0);
+      expect(await storage.getUser(stays)).toBeDefined();
+
+      await expect(storage.deleteUser(gone)).resolves.toBeUndefined(); // twice is fine
+    } finally {
+      await storage.deleteUser(gone);
+      await storage.deleteUser(stays);
+    }
+  });
+
+  it("reads only the preview fields for a share page, and recognises text that cannot be stored", async () => {
+    const { isUnstorableText, isDatabaseBusy } = await import("../dbErrors");
+    const { errorInfo } = await import("../logFields");
+    const s = await storage.createSnippet({ title: "p", code: "x", language: "go", userId: uid, isPublic: true });
+    const shareId = await storage.generateShareId(s.id);
+    expect(await storage.getSharePreview(shareId)).toEqual({ title: "p", description: null, language: "go", isPublic: true });
+    await storage.deleteSnippet(s.id);
+
+    const values = { title: "SECRET-TITLE\u0000", code: "x", language: "go", userId: uid };
+    const err = await storage.createSnippet(values).catch((e: unknown) => e);
+    expect(isUnstorableText(err)).toBe(true);
+    expect(isDatabaseBusy(err)).toBe(false);
+    const tagErr = await storage.createSnippet({ ...values, title: "t", tags: ["a\u0000"] }).catch((e: unknown) => e);
+    expect(isUnstorableText(tagErr)).toBe(true);
+    expect(isUnstorableText(await storage.getSnippets({ search: "\u0000" }).catch((e: unknown) => e))).toBe(true);
+    // Drizzle's message holds the parameters; what goes to the log does not.
+    expect(String((err as Error).message)).toContain("SECRET-TITLE");
+    expect(errorInfo(err)).toMatchObject({ cause: "22021" });
+    expect(JSON.stringify(errorInfo(err))).not.toContain("SECRET");
   });
 });

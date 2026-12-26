@@ -81,6 +81,39 @@ describe("repository metadata, license, and docs hygiene", () => {
   });
 });
 
+describe("SECRETS-003: .gitignore", () => {
+  // Outside a git checkout (a release archive) there is nothing to ask.
+  const inGit = existsSync(path.join(REPO_ROOT, ".git"));
+  const ignored = (file: string) => {
+    try {
+      execFileSync("git", ["check-ignore", "-q", "--no-index", file], { cwd: REPO_ROOT, stdio: "pipe" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("covers the service-account file that the setup guide names, and other secrets", () => {
+    const named = readRel(".env.example").match(/^GOOGLE_APPLICATION_CREDENTIALS=\.\/(\S+)$/m)?.[1];
+    expect(named).toBe("service-account.json");
+    if (!inGit) return;
+    for (const file of [named!, "service-account-prod.json", "x-firebase-adminsdk-abc.json", ".env", ".env.production", "db.dump", "tls.key"]) {
+      expect(ignored(file), file).toBe(true);
+    }
+    expect(ignored(".env.example")).toBe(false);
+  });
+
+  it("INFRA-005: the dev server denies the same files and keeps Vite's host check", () => {
+    const viteDev = readRel("server/viteDev.ts");
+    expect(viteDev).toContain('"service-account*.json"');
+    expect(viteDev).toContain('"*firebase-adminsdk*.json"');
+    expect(viteDev).not.toMatch(/allowedHosts:/);
+    // A refused file is a Vite error; it must not stop the server.
+    expect(viteDev).not.toContain("process.exit");
+    expect(readRel("server/index.ts")).toContain('process.env.NODE_ENV === "development"');
+  });
+});
+
 describe("scripts/check-no-leaks.mjs", () => {
   it("passes on clean files and catches private IPs, /home paths, personal emails, and env hostnames", () => {
     expect(existsSync(LEAK_SCRIPT), "scripts/check-no-leaks.mjs exists").toBe(true);
