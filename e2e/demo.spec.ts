@@ -172,6 +172,12 @@ test.describe("No-login demo (/demo)", () => {
     // Community snippet that only exists in the gallery
     await expect(page.getByText("Rate-limit token bucket")).toBeVisible();
 
+    // "Hide mine" leaves only what other people published
+    await expect(page.getByText("Yours", { exact: true }).first()).toBeVisible();
+    await page.getByRole("switch", { name: "Hide mine" }).click();
+    await expect(page.getByRole("article")).toHaveCount(3);
+    await expect(page.getByText("Yours", { exact: true })).toHaveCount(0);
+
     expect(apiCalls).toEqual([]);
   });
 });

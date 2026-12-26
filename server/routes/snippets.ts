@@ -38,6 +38,8 @@ const createSnippetSchema = z.object({
 
 const updateSnippetSchema = insertSnippetSchema.omit({ userId: true });
 
+const setVisibilitySchema = z.object({ isPublic: z.boolean().optional() });
+
 function bumpViewCount(id: number): void {
   storage.incrementSnippetViewCount(id).catch((err: unknown) => {
     logger.warn(`Failed to increment view count for snippet ${id}:`, err instanceof Error ? err.message : String(err));
@@ -240,7 +242,9 @@ export function registerSnippetRoutes(app: Express): void {
     asyncHandler("POST /api/snippets/:id/publish", "Failed to publish snippet", async (req, res) => {
       const id = parseId(req.params.id);
       await requireOwnedSnippet(id, req.user!.id, "Not found");
-      const updated = await storage.toggleSnippetPublic(id);
+      // With isPublic the request is idempotent; without a body it toggles, as before.
+      const { isPublic } = setVisibilitySchema.parse(req.body ?? {});
+      const updated = await storage.toggleSnippetPublic(id, isPublic);
       res.json(toSnippetView(updated, req.user!.id));
     }),
   );

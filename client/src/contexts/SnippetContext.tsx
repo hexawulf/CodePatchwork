@@ -49,7 +49,6 @@ interface SnippetContextType {
   saveCopy: (snippet: Snippet, onView?: () => void) => Promise<Snippet | undefined>;
   deleteSnippet: (id: number) => Promise<void>;
   toggleFavorite: (id: number) => Promise<void>;
-  togglePublic: (id: number) => Promise<Snippet | undefined>;
 }
 
 const SnippetContext = createContext<SnippetContextType | undefined>(undefined);
@@ -82,9 +81,18 @@ function findNeighborSnippetId(snippetId: number): number | null {
 
 function moveFocusAfterRemoval(removedId: number, neighborId: number | null): void {
   if (typeof document === "undefined") return;
-  // Don't steal focus while a dialog/drawer is open, or if the card is still in the view.
-  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-  if (document.querySelector(`main article[data-snippet-id="${removedId}"]`)) return;
+  const focusIsLost = document.activeElement === document.body;
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  if (dialog) {
+    if (focusIsLost) dialog.focus();
+    return;
+  }
+  // On "All" the card only moves to the other group, which mounts it again: follow it there.
+  const moved = document.querySelector(`main article[data-snippet-id="${removedId}"]`);
+  if (moved) {
+    if (focusIsLost) moved.querySelector<HTMLElement>('[aria-label="More options"]')?.focus();
+    return;
+  }
 
   if (neighborId !== null) {
     const nextBtn = document.querySelector<HTMLElement>(
@@ -312,35 +320,19 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
   const runVisibilityToggle = useCallback(
     async (
       id: number,
-      currentIsPublic?: boolean,
+      currentIsPublic: boolean,
       options?: { isUndo?: boolean; deferFocus?: boolean },
     ): Promise<Snippet | undefined> => {
       if (inFlightVisibilityRef.current.has(id)) return undefined;
       inFlightVisibilityRef.current.add(id);
       setPendingVisibilityIds(new Set(inFlightVisibilityRef.current));
 
-      let knownIsPublic = currentIsPublic;
-      if (knownIsPublic === undefined) {
-        for (const query of queryClient.getQueryCache().findAll()) {
-          if (!isSnippetListKey(query.queryKey)) continue;
-          const list = queryClient.getQueryData<Snippet[]>(query.queryKey);
-          const found = Array.isArray(list) ? list.find((s) => s.id === id) : undefined;
-          if (found) {
-            knownIsPublic = found.isPublic === true;
-            break;
-          }
-        }
-      }
-
       const neighborId = findNeighborSnippetId(id);
-      const targetIsPublic = knownIsPublic !== undefined ? !knownIsPublic : undefined;
+      const targetIsPublic = !currentIsPublic;
 
       const prevInspected = inspectedSnippet;
-      const cacheSnapshots =
-        targetIsPublic !== undefined ? applyVisibilityToCaches(id, targetIsPublic) : undefined;
-      if (targetIsPublic !== undefined) {
-        setInspectedSnippet((cur) => (cur?.id === id ? { ...cur, isPublic: targetIsPublic } : cur));
-      }
+      const cacheSnapshots = applyVisibilityToCaches(id, targetIsPublic);
+      setInspectedSnippet((cur) => (cur?.id === id ? { ...cur, isPublic: targetIsPublic } : cur));
 
       if (options?.deferFocus) {
         pendingFocusRemovalRef.current = { removedId: id, neighborId };
@@ -349,15 +341,12 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const updated = await apiRequest<Snippet>("POST", `/api/snippets/${id}/publish`);
+        // Send the wanted state: this page may be stale, and a plain toggle could then publish.
+        const updated = await apiRequest<Snippet>("POST", `/api/snippets/${id}/publish`, {
+          isPublic: targetIsPublic,
+        });
         const resolvedIsPublic = updated.isPublic === true;
         setInspectedSnippet((cur) => (cur?.id === updated.id ? updated : cur));
-
-        if (targetIsPublic !== undefined && targetIsPublic !== resolvedIsPublic) {
-          restoreSnapshots(cacheSnapshots?.snippetSnapshots);
-          restoreSnapshots(cacheSnapshots?.metaSnapshots);
-          applyVisibilityToCaches(id, resolvedIsPublic);
-        }
 
         void invalidateSnippetQueries(queryClient);
 
@@ -389,8 +378,8 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
 
         return updated;
       } catch (error) {
-        restoreSnapshots(cacheSnapshots?.snippetSnapshots);
-        restoreSnapshots(cacheSnapshots?.metaSnapshots);
+        restoreSnapshots(cacheSnapshots.snippetSnapshots);
+        restoreSnapshots(cacheSnapshots.metaSnapshots);
         setInspectedSnippet(prevInspected);
         toast({
           title: "Error updating visibility",
@@ -563,7 +552,6 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         toggleFavorite: async (id) => {
           await toggleFavoriteMutation.mutateAsync(id);
         },
-        togglePublic: (id) => runVisibilityToggle(id),
       }}
     >
       {children}

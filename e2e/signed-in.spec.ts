@@ -2197,4 +2197,178 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       await clearUserData(request, "alice-wp6");
     }
   });
+
+  async function seed(request: APIRequestContext, uid: string, items: Array<[title: string, isPublic: boolean]>) {
+    const token = await clearUserData(request, uid);
+    const headers = { Authorization: `Bearer ${token}` };
+    const ids: number[] = [];
+    for (const [title, isPublic] of items) {
+      const res = await request.post("/api/snippets", {
+        headers,
+        data: { title, code: "echo hi", language: "bash", isPublic },
+      });
+      expect(res.status()).toBe(201);
+      ids.push(((await res.json()) as SnippetDto).id);
+    }
+    return { headers, ids };
+  }
+
+  const switchTo = (page: Page, uid: string) =>
+    page.evaluate((u) => window.dispatchEvent(new CustomEvent("e2e:switch-user", { detail: u })), uid);
+
+  for (const outcome of ["fails", "succeeds"] as const) {
+    test(`Audit: Alice's visibility change that ${outcome} after the switch leaves no trace for Bob`, async ({
+      page,
+      request,
+    }) => {
+      await seed(request, "alice", [["Alice Late Secret", false], ["Alice Late Public", true]]);
+      await seed(request, "bob", [["Bob Late Own", false]]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/publish", async (route) => {
+        const response = outcome === "succeeds" ? await route.fetch() : undefined;
+        await gate;
+        await route.fulfill(
+          response ? { response } : { status: 500, contentType: "application/json", body: '{"message":"late failure"}' },
+        );
+      });
+
+      await page.goto("/?e2eAuth=alice");
+      const card = page.getByRole("article").filter({ hasText: "Alice Late Public" });
+      await card.getByRole("button", { name: "More options" }).click();
+      await page.getByRole("menuitem", { name: "Make private" }).click();
+      await switchTo(page, "bob");
+      await expect(page.getByText("Bob Late Own")).toBeVisible();
+
+      const answered = page.waitForResponse("**/publish");
+      release();
+      await answered;
+      await page.waitForTimeout(500);
+      // One snapshot, no retries: a toast that disappears by itself must still fail the test.
+      const seen = {
+        aliceSecret: await page.getByText("Alice Late Secret").count(),
+        bobOwn: await page.getByRole("article").filter({ hasText: "Bob Late Own" }).count(),
+        undo: await page.getByRole("button", { name: "Undo" }).count(),
+        error: await page.getByText("Error updating visibility", { exact: true }).count(),
+      };
+      expect(seen).toEqual({ aliceSecret: 0, bobOwn: 1, undo: 0, error: 0 });
+    });
+  }
+
+  test("Audit: an import that is still running at the switch never writes into the next account", async ({
+    page,
+    request,
+  }) => {
+    await seed(request, "alice", []);
+    const bob = await seed(request, "bob", [["Bob Import Own", false]]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let imports = 0;
+    await page.route("**/api/snippets/import", async (route) => {
+      imports++;
+      if (imports > 1) return route.continue();
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+
+    await page.goto("/?e2eAuth=alice");
+    await page.getByRole("button", { name: "Import", exact: true }).last().click();
+    const items = Array.from({ length: 250 }, (_, i) => ({
+      title: `Alice Import ${i}`,
+      code: "echo hi",
+      language: "bash",
+    }));
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "alice.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(items)),
+    });
+    await page.getByRole("dialog").getByRole("button", { name: /^Import/ }).last().click();
+    await expect.poll(() => imports).toBe(1);
+
+    await switchTo(page, "bob");
+    await expect(page.getByText("Bob Import Own")).toBeVisible();
+    release();
+    await page.waitForTimeout(1500);
+
+    const meta = await (await request.get("/api/meta", { headers: bob.headers })).json();
+    expect(meta.counts.total, "snippets in Bob's account").toBe(1);
+    expect(imports).toBe(1);
+  });
+
+  test("Audit: the Public tab never shows a private card while it loads", async ({ page, request }) => {
+    await seed(request, "alice", [["Slow Tab Private", false], ["Slow Tab Public", true]]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/snippets?visibility=public", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    // Opened directly on Private, so the full list is not in the cache.
+    await page.goto("/?e2eAuth=alice&visibility=private");
+    await expect(page.getByText("Slow Tab Private")).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Snippet visibility" })
+      .getByRole("link", { name: /Public/ })
+      .click();
+    await expect(page.getByText("Anyone can find these in the public gallery.")).toBeVisible();
+    await expect(page.getByText("Slow Tab Private")).toHaveCount(0, { timeout: 1000 });
+    await expect(page.getByText("Nothing published yet")).toHaveCount(0);
+    release();
+    await expect(page.getByText("Slow Tab Public")).toBeVisible();
+  });
+
+  test("Audit: Make private on a stale page never publishes", async ({ page, request }) => {
+    const { headers, ids } = await seed(request, "alice", [["Stale Page Snippet", true]]);
+    await page.goto("/?e2eAuth=alice");
+    const card = page.getByRole("article").filter({ hasText: "Stale Page Snippet" });
+    await expect(card).toBeVisible();
+    // Another device makes it private first.
+    await request.post(`/api/snippets/${ids[0]}/publish`, { headers });
+
+    await card.getByRole("button", { name: "More options" }).click();
+    const answered = page.waitForResponse("**/publish");
+    await page.getByRole("menuitem", { name: "Make private" }).click();
+    await answered;
+    const now = (await (await request.get(`/api/snippets/${ids[0]}`, { headers })).json()) as SnippetDto;
+    expect(now.isPublic, "visibility on the server").toBe(false);
+    await expect(page.getByText("Snippet set to private", { exact: true })).toBeVisible();
+  });
+
+  test("Audit: focus follows a card between groups and is not lost when the drawer closes", async ({
+    page,
+    request,
+  }) => {
+    await seed(request, "alice", [["Focus One", true], ["Focus Two", true], ["Focus Three", false]]);
+    const focus = () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el?.closest("article")?.querySelector("h2, h3")?.textContent?.trim() ?? el?.tagName ?? "";
+      });
+    await page.goto("/?e2eAuth=alice");
+    const one = page.getByRole("article").filter({ hasText: "Focus One" });
+    await one.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make private" }).click();
+    await expect(page.getByText("Snippet set to private", { exact: true })).toBeVisible();
+    await expect.poll(focus).toBe("Focus One");
+
+    const three = page.getByRole("article").filter({ hasText: "Focus Three" });
+    await three.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make public" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
+    await expect(page.getByText("Snippet published", { exact: true })).toBeVisible();
+    await expect.poll(focus).toBe("Focus Three");
+
+    // Publish from the drawer on the Private tab: the card that opened it is gone when it closes.
+    await page.goto("/?visibility=private");
+    await one.getByRole("button", { name: "Inspect snippet" }).click();
+    const drawer = page.getByRole("dialog");
+    await drawer.getByRole("button", { name: "Publish" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
+    await expect(one).toHaveCount(0);
+    await drawer.getByRole("button", { name: "Close" }).first().click();
+    await expect(drawer).toHaveCount(0);
+    await expect.poll(focus).toBe("H1");
+  });
 });

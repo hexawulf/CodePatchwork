@@ -214,7 +214,7 @@ const SnippetCard = memo(function SnippetCard({
                     <Download className="mr-2 h-4 w-4" />
                     Download file
                   </DropdownMenuItem>
-                  {isGalleryView && !isOwner && onSaveCopy && (
+                  {isGalleryView && !snippet.isOwner && onSaveCopy && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => onSaveCopy(snippet)}>
@@ -295,7 +295,7 @@ const SnippetCard = memo(function SnippetCard({
                 {snippet.language}
               </span>
             ))}
-          {isGalleryView && isOwner && (
+          {isGalleryView && snippet.isOwner && (
             <span className="inline-flex items-center rounded-md bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
               Yours
             </span>

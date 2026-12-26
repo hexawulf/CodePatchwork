@@ -92,6 +92,7 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     const pubToggled = await storage.toggleSnippetPublic(priv.id);
     expect(pubToggled.isPublic).toBe(true);
     await storage.toggleSnippetPublic(priv.id);
+    expect((await storage.toggleSnippetPublic(priv.id, false)).isPublic).toBe(false);
 
     // 3. Multi-tag filter, wildcard search escaping, languages & tags listing
     const multiTagged = await storage.getSnippets({

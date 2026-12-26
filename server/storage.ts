@@ -61,7 +61,7 @@ export interface IStorage {
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
   generateShareId(snippetId: number): Promise<string>;
-  toggleSnippetPublic(snippetId: number): Promise<Snippet>;
+  toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
   getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;
@@ -458,13 +458,13 @@ export class DatabaseStorage implements IStorage {
     return shareId;
   }
 
-  async toggleSnippetPublic(snippetId: number): Promise<Snippet> {
+  async toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet> {
     const current = await this.getSnippet(snippetId);
     if (!current) {
       throw new Error(`Snippet with ID ${snippetId} not found`);
     }
 
-    const isPublic = !current.isPublic;
+    const isPublic = target ?? !current.isPublic;
     const shareId = isPublic && !current.shareId ? newShareId() : current.shareId;
 
     const [updated] = await db
