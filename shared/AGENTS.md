@@ -184,7 +184,6 @@ const existingSnippet: Snippet = {
 export const snippets = pgTable("snippets", {
   id: serial("id").primaryKey(),              // Primary key
   title: text("title").notNull(),             // NOT NULL
-  email: text("email").unique(),              // UNIQUE constraint
   shareId: text("shareid").unique(),          // UNIQUE constraint
   tags: text("tags").array(),                 // Array type
   createdAt: timestamp("createdat").defaultNow(), // Default value
@@ -481,7 +480,7 @@ export default defineConfig({
 // Users table (for reference)
 export const users = pgTable("users", {
   id: varchar("id").primaryKey(),           // Firebase UID
-  email: text("email").unique(),            // Unique email
+  email: text("email"),                     // Not unique: accounts are keyed by UID
   displayName: text("display_name"),        // Display name
   photoURL: text("photo_url"),              // Avatar URL
   createdAt: timestamp("created_at").defaultNow(),

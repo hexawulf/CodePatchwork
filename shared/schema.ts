@@ -14,7 +14,8 @@ import { z } from "zod";
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey(), // Firebase UID
-  email: text("email").unique(),
+  // Not unique: rows are keyed by Firebase UID, and nothing looks a user up by address.
+  email: text("email"),
   displayName: text("display_name"),
   photoURL: text("photo_url"),
   createdAt: timestamp("created_at").defaultNow(),

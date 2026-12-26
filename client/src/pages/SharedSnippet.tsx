@@ -37,7 +37,8 @@ export default function SharedSnippet() {
   });
 
   const { data: snippet, isLoading, error } = useQuery<Snippet>({
-    queryKey: [`/api/shared/${shareId}`],
+    // Encoded: a backslash in the id would otherwise become a slash and reach another endpoint.
+    queryKey: [`/api/shared/${encodeURIComponent(shareId ?? "")}`],
     enabled: Boolean(shareId),
     retry: false,
   });

@@ -1,6 +1,4 @@
 import type { Express } from "express";
-import { z } from "zod";
-import { insertCommentSchema } from "@shared/schema";
 import { storage } from "../storage";
 import { authMiddleware, optionalAuthMiddleware } from "../middleware/auth";
 import {
@@ -11,10 +9,7 @@ import {
   requireOwnedComment,
   toCommentView,
 } from "./helpers";
-
-const updateCommentSchema = z.object({
-  content: z.string().trim().min(1).max(10000),
-});
+import { commentSchema } from "./validation";
 
 export function registerCommentRoutes(app: Express): void {
   app.get(
@@ -40,12 +35,8 @@ export function registerCommentRoutes(app: Express): void {
       if (!snippet || !canViewSnippet(snippet, req.user)) {
         throw new HttpError(404, "Snippet not found");
       }
-      const dto = insertCommentSchema.parse({
-        ...req.body,
-        snippetId,
-        userId: req.user!.id,
-      });
-      const created = await storage.createComment(dto);
+      const { content } = commentSchema.parse(req.body ?? {});
+      const created = await storage.createComment({ content, snippetId, userId: req.user!.id });
       res.status(201).json(toCommentView(created, req.user!.displayName));
     }),
   );
@@ -57,7 +48,7 @@ export function registerCommentRoutes(app: Express): void {
       const id = parseId(req.params.id);
       await requireOwnedComment(id, req.user!.id);
       // Only the text may change; snippetId and userId are fixed at creation.
-      const { content } = updateCommentSchema.parse(req.body);
+      const { content } = commentSchema.parse(req.body ?? {});
       const updated = await storage.updateComment(id, { content });
       res.json(toCommentView(updated, req.user!.displayName));
     }),

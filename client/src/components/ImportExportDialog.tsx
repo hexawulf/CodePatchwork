@@ -12,10 +12,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
 import { downloadSnippetsExport } from "@/lib/exportSnippets";
 import {
+  applyImportVisibility,
   buildImportBatches,
   parseImportPreview,
   runBatchedImport,
@@ -61,9 +63,15 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
   const [partialFailure, setPartialFailure] = useState<PartialFailureState | null>(null);
   const [completed, setCompleted] = useState<CompletedSummary | null>(null);
   const [retryQueue, setRetryQueue] = useState<CleanImportItem[] | null>(null);
+  const [publishMarked, setPublishMarked] = useState(false);
 
   const preview = useMemo(() => parseImportPreview(importData), [importData]);
-  const batchPlan = useMemo(() => buildImportBatches(preview.valid), [preview.valid]);
+  const markedPublic = preview.valid.filter((item) => item.isPublic).length;
+  // The choice is written into the items, so a retry keeps it.
+  const batchPlan = useMemo(
+    () => buildImportBatches(applyImportVisibility(preview.valid, publishMarked)),
+    [preview.valid, publishMarked],
+  );
 
   const sendableCount = retryQueue
     ? retryQueue.length
@@ -75,6 +83,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
     setPartialFailure(null);
     setCompleted(null);
     setRetryQueue(null);
+    setPublishMarked(false);
   };
 
   const handleImportDataChange = (value: string) => {
@@ -287,7 +296,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                     </p>
                     <ul className="list-disc pl-4 space-y-0.5">
                       {completed.skippedIssues.slice(0, 8).map((item, idx) => (
-                        <li key={`${item.title}-${idx}`}>
+                        <li key={`${item.title}-${idx}`} className="[overflow-wrap:anywhere]">
                           <span className="font-medium">{item.title}</span> — {item.reason}
                         </li>
                       ))}
@@ -383,6 +392,30 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                       </span>
                     </div>
 
+                    {markedPublic > 0 && (
+                      <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3 text-xs">
+                        <div>
+                          <Label htmlFor="import-publish" className="cursor-pointer text-xs font-semibold">
+                            Publish the snippets marked public
+                          </Label>
+                          <p id="import-publish-hint" className="mt-0.5 text-muted-foreground">
+                            {markedPublic} of {preview.valid.length}{" "}
+                            {preview.valid.length === 1 ? "snippet is" : "snippets are"} marked public in this
+                            file.{" "}
+                            {publishMarked
+                              ? "Anyone will be able to find them in the public gallery."
+                              : "All snippets will be imported as private."}
+                          </p>
+                        </div>
+                        <Switch
+                          id="import-publish"
+                          aria-describedby="import-publish-hint"
+                          checked={publishMarked}
+                          onCheckedChange={setPublishMarked}
+                        />
+                      </div>
+                    )}
+
                     {batchPlan.oversized.length > 0 && (
                       <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -394,7 +427,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                           </p>
                           <ul className="mt-1 list-disc pl-4 space-y-0.5">
                             {batchPlan.oversized.slice(0, 5).map((item) => (
-                              <li key={`${item.index}-${item.title}`}>
+                              <li key={`${item.index}-${item.title}`} className="[overflow-wrap:anywhere]">
                                 <span className="font-medium">{item.title}</span> (
                                 {Math.ceil(item.bytes / 1024)} KB)
                               </li>

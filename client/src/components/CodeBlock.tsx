@@ -1,5 +1,6 @@
 import { Highlight, themes } from "prism-react-renderer";
 import { usePreferences, type CodeTheme } from "@/contexts/PreferencesContext";
+import { canHighlight, previewCode } from "@/lib/highlightLimits";
 
 export type { CodeTheme };
 
@@ -39,10 +40,11 @@ export default function CodeBlock({
   const langLower = language?.toLowerCase() ?? "";
   const normalizedLanguage = SUPPORTED_LANGUAGES.has(langLower) ? langLower : "text";
   const safeCode = code || "";
-  const allLines = safeCode.split("\n");
-  const truncated = maxLines !== undefined && allLines.length > maxLines;
-  const displayCode = truncated ? allLines.slice(0, maxLines).join("\n") : safeCode;
-  const remainingLines = truncated ? allLines.length - maxLines! : 0;
+  const preview = maxLines === undefined ? null : previewCode(safeCode, maxLines);
+  const displayCode = preview?.text ?? safeCode;
+  const truncated = preview?.truncated ?? false;
+  const remainingLines = preview?.hiddenLines ?? 0;
+  const highlightLanguage = canHighlight(displayCode) ? normalizedLanguage : "text";
 
   const theme = THEME_MAP[prefs.codeTheme] ?? themes.nightOwl;
   const useLineNumbers = showLineNumbers ?? prefs.showLineNumbers;
@@ -50,7 +52,7 @@ export default function CodeBlock({
 
   return (
     <div className="relative">
-      <Highlight theme={theme} code={displayCode} language={normalizedLanguage}>
+      <Highlight theme={theme} code={displayCode} language={highlightLanguage}>
         {({ className, style, tokens, getLineProps, getTokenProps }) => (
           <pre
             tabIndex={0}
@@ -100,7 +102,9 @@ export default function CodeBlock({
           }}
         >
           <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-sm">
-            +{remainingLines} more {remainingLines === 1 ? "line" : "lines"}
+            {remainingLines > 0
+              ? `+${remainingLines} more ${remainingLines === 1 ? "line" : "lines"}`
+              : "Preview shortened"}
           </span>
         </div>
       )}

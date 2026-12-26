@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { storage } from "../storage";
 import logger from "../logger";
-import { authMiddleware } from "../middleware/auth";
+import { UNVERIFIED_EMAIL_MESSAGE, authMiddleware, hasVerifiedEmail } from "../middleware/auth";
 import { toUserView } from "./helpers";
 
 export function registerAuthRoutes(app: Express): void {
@@ -20,6 +20,10 @@ export function registerAuthRoutes(app: Express): void {
     } catch (err: unknown) {
       logger.error("/api/auth/user token error:", err instanceof Error ? err.message : String(err));
       return res.status(401).json({ message: "Unauthorized: Invalid token" });
+    }
+
+    if (!hasVerifiedEmail(decoded)) {
+      return res.status(403).json({ message: UNVERIFIED_EMAIL_MESSAGE });
     }
 
     try {

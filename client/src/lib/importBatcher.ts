@@ -86,6 +86,14 @@ export function parseImportPreview(raw: string): {
   }
 }
 
+/** Imported snippets are private unless the user chose to publish the ones marked public. */
+export function applyImportVisibility(
+  items: readonly CleanImportItem[],
+  publishMarked: boolean,
+): CleanImportItem[] {
+  return items.map((item) => ({ ...item, isPublic: publishMarked && item.isPublic }));
+}
+
 /**
  * Split valid snippets into sequential batches bounded by BOTH item count (default 100)
  * and UTF-8 byte length of the serialized `{ snippets: [...] }` JSON payload (default 900 KB).

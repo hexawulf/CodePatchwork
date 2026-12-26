@@ -16,6 +16,8 @@ import {
 import type { SnippetView as Snippet } from "@shared/types";
 
 const ALL_ITEMS_VALUE = "_ALL_";
+/** Tags offered in the filter, most used first: every option is an element in the page. */
+const MAX_TAG_OPTIONS = 500;
 
 interface PublicGalleryViewProps {
   mode: "signed-out" | "explore";
@@ -45,16 +47,24 @@ export default function PublicGalleryView({
 
   const { availableLanguages, availableTags } = useMemo(() => {
     const langs = new Set<string>();
-    const tags = new Set<string>();
+    const tagCounts = new Map<string, number>();
     for (const snippet of allSnippets) {
       if (snippet.language?.trim()) langs.add(snippet.language);
-      snippet.tags?.forEach((t) => t?.trim() && tags.add(t));
+      snippet.tags?.forEach((t) => t?.trim() && tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1));
     }
+    const tags = new Set(
+      Array.from(tagCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MAX_TAG_OPTIONS)
+        .map(([tag]) => tag),
+    );
+    // A tag picked on a card stays selectable even when it is a rare one.
+    if (selectedTag !== ALL_ITEMS_VALUE) tags.add(selectedTag);
     return {
       availableLanguages: [ALL_ITEMS_VALUE, ...Array.from(langs).sort()],
       availableTags: [ALL_ITEMS_VALUE, ...Array.from(tags).sort()],
     };
-  }, [allSnippets]);
+  }, [allSnippets, selectedTag]);
 
   const filteredSnippets = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();

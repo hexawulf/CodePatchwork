@@ -171,7 +171,7 @@ Before creating a PR, ensure:
 | **Frontend** | React 19, TypeScript, Vite 8, TailwindCSS 4, Shadcn UI, Prism.js, Wouter, TanStack Query |
 | **Backend** | Node.js 24.12+, Express 5, TypeScript, esbuild, Firebase Admin, Helmet, express-rate-limit, Winston |
 | **Database** | PostgreSQL, Drizzle ORM, Drizzle Kit |
-| **Auth** | Firebase Authentication (Google OAuth + Email/Password) |
+| **Auth** | Firebase Authentication (Google sign-in; the server accepts only accounts with a verified email address) |
 | **Validation** | Zod (schemas in `shared/schema.ts`) |
 
 ---

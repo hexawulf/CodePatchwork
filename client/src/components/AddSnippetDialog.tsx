@@ -11,7 +11,9 @@ import { usePreferences } from "@/contexts/PreferencesContext";
 import type { LibraryMeta } from "@shared/schema";
 import type { SnippetView as Snippet } from "@shared/types";
 import { LANGUAGES } from "@/lib/constants";
+import { LIMITS } from "@shared/limits";
 import CodeBlock from "./CodeBlock";
+import PublishConfirmDialog from "./PublishConfirmDialog";
 import {
   Dialog,
   DialogContent,
@@ -55,6 +57,12 @@ export default function AddSnippetDialog({
   const [isPublic, setIsPublic] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
+
+  // This page may be out of date, so an edit sends the visibility only when it was changed here.
+  // Sending the value the form was opened with could publish a snippet made private elsewhere.
+  const visibilityChanged =
+    isEditMode && snippetToEdit ? isPublic !== (snippetToEdit.isPublic === true) : true;
 
   const { data: meta } = useQuery<LibraryMeta>({
     queryKey: ["/api/meta"],
@@ -64,6 +72,7 @@ export default function AddSnippetDialog({
   useEffect(() => {
     if (open) {
       setPreviewMode(false);
+      setConfirmPublish(false);
       setTagDraft("");
       if (isEditMode && snippetToEdit) {
         setTitle(snippetToEdit.title);
@@ -85,7 +94,7 @@ export default function AddSnippetDialog({
 
   const addTag = (raw: string) => {
     const clean = raw.trim().toLowerCase().replace(/^#/, "");
-    if (!clean || tags.includes(clean)) return;
+    if (!clean || tags.includes(clean) || tags.length >= LIMITS.tags) return;
     setTags((prev) => [...prev, clean]);
     setTagDraft("");
   };
@@ -129,7 +138,14 @@ export default function AddSnippetDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isEditMode && visibilityChanged && isPublic && title.trim() && code.trim()) {
+      setConfirmPublish(true);
+      return;
+    }
+    await save();
+  };
 
+  const save = async () => {
     const finalTags = tagDraft.trim()
       ? Array.from(new Set([...tags, tagDraft.trim().toLowerCase().replace(/^#/, "")]))
       : tags;
@@ -151,7 +167,7 @@ export default function AddSnippetDialog({
         description: description.trim() || null,
         language,
         tags: finalTags,
-        isPublic,
+        ...(visibilityChanged ? { isPublic } : {}),
       };
       if (isEditMode && snippetToEdit) {
         await updateSnippet(snippetToEdit.id, payload);
@@ -187,6 +203,7 @@ export default function AddSnippetDialog({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Debounced React hook"
+                maxLength={LIMITS.title}
                 required
               />
             </div>
@@ -215,6 +232,7 @@ export default function AddSnippetDialog({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short context or usage note"
+              maxLength={LIMITS.description}
             />
           </div>
 
@@ -244,6 +262,7 @@ export default function AddSnippetDialog({
                 value={tagDraft}
                 onChange={(e) => setTagDraft(e.target.value)}
                 onKeyDown={handleTagKeyDown}
+                maxLength={LIMITS.tag}
                 placeholder={tags.length ? "Add tag..." : "Type a tag and press Enter"}
                 className="min-w-[140px] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
               />
@@ -358,6 +377,16 @@ export default function AddSnippetDialog({
             </Button>
           </DialogFooter>
         </form>
+
+        <PublishConfirmDialog
+          snippet={confirmPublish && snippetToEdit ? { ...snippetToEdit, title: title.trim() } : null}
+          isPending={isSubmitting}
+          onCancel={() => setConfirmPublish(false)}
+          onConfirm={() => {
+            setConfirmPublish(false);
+            void save();
+          }}
+        />
       </DialogContent>
     </Dialog>
   );

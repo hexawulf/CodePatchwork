@@ -40,6 +40,7 @@ function mintUnsignedToken(uid: string, projectId = "codepatchwork-ci"): string 
       iat: now,
       exp: now + 3600,
       email: `${uid}@example.test`,
+      email_verified: true,
       name: displayName,
       firebase: {},
     })}.`
@@ -673,6 +674,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       });
 
       await expect(bobPage.getByText(/250 valid snippets ready \(3 batches\)/)).toBeVisible();
+      // Publishing is an explicit choice, off by default.
+      const publish = bobPage.getByRole("switch", { name: "Publish the snippets marked public" });
+      await expect(publish).not.toBeChecked();
+      await expect(bobPage.getByText(/23 of 250 snippets are marked public/)).toBeVisible();
+      await publish.click();
       await bobPage.getByRole("button", { name: "Import (250)" }).click();
       await expect(bobPage.getByText("Import complete")).toBeVisible({ timeout: 30_000 });
       await expect(bobPage.getByText("Saved 250 of 250 snippets.")).toBeVisible();
@@ -780,6 +786,8 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
         await request.get("/api/snippets", { headers: { Authorization: `Bearer ${daveToken}` } })
       ).json()) as SnippetDto[];
       expect(daveSnips).toHaveLength(250);
+      // Without the opt-in nothing is published, also after a retry.
+      expect(daveSnips.filter((s) => s.isPublic)).toEqual([]);
 
       // Oversized single snippet (> 900 KB) reported by title without stopping the rest
       await davePage.getByRole("button", { name: "Done" }).click();
@@ -2325,7 +2333,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     const card = page.getByRole("article").filter({ hasText: "Stale Page Snippet" });
     await expect(card).toBeVisible();
     // Another device makes it private first.
-    await request.post(`/api/snippets/${ids[0]}/publish`, { headers });
+    await request.post(`/api/snippets/${ids[0]}/publish`, { headers, data: { isPublic: false } });
 
     await card.getByRole("button", { name: "More options" }).click();
     const answered = page.waitForResponse("**/publish");
@@ -2334,6 +2342,80 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     const now = (await (await request.get(`/api/snippets/${ids[0]}`, { headers })).json()) as SnippetDto;
     expect(now.isPublic, "visibility on the server").toBe(false);
     await expect(page.getByText("Snippet set to private", { exact: true })).toBeVisible();
+  });
+
+  test("Audit: editing on a stale page never publishes, and publishing from the editor asks first", async ({
+    page,
+    request,
+  }) => {
+    const { headers, ids } = await seed(request, "alice", [["Stale Edit Snippet", true]]);
+    const isPublic = async () =>
+      ((await (await request.get(`/api/snippets/${ids[0]}`, { headers })).json()) as SnippetDto).isPublic;
+    const openEditor = async () => {
+      await page
+        .getByRole("article")
+        .filter({ hasText: "Stale Edit Snippet" })
+        .getByRole("button", { name: "More options" })
+        .click();
+      await page.getByRole("menuitem", { name: "Edit" }).click();
+      return page.getByRole("dialog");
+    };
+    await page.goto("/?e2eAuth=alice");
+    let dialog = await openEditor();
+    // Another device makes it private while the form is open.
+    await request.post(`/api/snippets/${ids[0]}/publish`, { headers, data: { isPublic: false } });
+    await dialog.getByPlaceholder("Short context or usage note").fill("Edited on a stale page");
+    let saved = page.waitForResponse((r) => r.request().method() === "PUT");
+    await dialog.locator('button[type="submit"]').click();
+    expect((await saved).status()).toBe(200);
+    expect(await isPublic(), "after a stale edit").toBe(false);
+
+    await page.reload();
+    dialog = await openEditor();
+    await dialog.getByRole("switch").click();
+    await dialog.locator('button[type="submit"]').click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    expect(await isPublic(), "after Cancel").toBe(false);
+    await dialog.locator('button[type="submit"]').click();
+    saved = page.waitForResponse((r) => r.request().method() === "PUT");
+    await confirm.getByRole("button", { name: "Make public" }).click();
+    expect((await saved).status()).toBe(200);
+    expect(await isPublic(), "after the confirmation").toBe(true);
+  });
+
+  test("Audit: a skipped import item with a long title keeps the dialog inside a 390px screen", async ({
+    page,
+    request,
+  }) => {
+    await seed(request, "alice", [["Long Title Own", false]]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/?e2eAuth=alice");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: /import \/ export/i }).click();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "long.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify([{ title: "T".repeat(250), code: "echo hi" }])),
+    });
+    await page.getByRole("button", { name: "Import (1)" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Title cannot exceed 200 characters")).toBeVisible();
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), "horizontal overflow").toBeLessThanOrEqual(0);
+    const box = (await dialog.getByRole("button", { name: "Done" }).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+  });
+
+  test("Audit: a share link with an encoded path never reaches another endpoint", async ({ page }) => {
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api/")) calls.push(pathname);
+    });
+    await page.goto("/shared/..%5Cpublic%5Csnippets");
+    await expect.poll(() => calls.some((p) => p.startsWith("/api/shared/"))).toBe(true);
+    expect(calls.filter((p) => p.startsWith("/api/public/"))).toEqual([]);
   });
 
   test("Audit: focus follows a card between groups and is not lost when the drawer closes", async ({

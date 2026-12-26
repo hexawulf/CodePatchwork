@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   items: [] as { collectionId: number; snippetId: number }[],
   comments: new Map<number, any>(),
   nextId: 100,
+  lastFilters: null as any,
+  usage: null as any,
 }));
 
 vi.mock("firebase-admin/auth", () => ({
@@ -23,12 +25,13 @@ vi.mock("firebase-admin/auth", () => ({
         throw new Error("bad token");
       }
       const uid = token.slice("token-".length);
-      return { uid, email: `${uid}@example.test`, name: uid, picture: null };
+      const email_verified = !uid.startsWith("unverified");
+      return { uid, email: `${uid}@example.test`, email_verified, name: uid, picture: null };
     },
   }),
 }));
 
-const db = vi.hoisted(() => ({ fail: false, importFail: false }));
+const db = vi.hoisted(() => ({ fail: false, importFail: false, busy: false }));
 
 vi.mock("../db", () => ({
   pool: {
@@ -47,7 +50,12 @@ vi.mock("../storage", () => {
   const visible = (s: any, userId?: string) =>
     s.isPublic === true || (!!userId && s.userId === userId);
   const storage = {
-    getUser: async (id: string) => state.users.get(id),
+    getUser: async (id: string) => {
+      if (db.busy) {
+        throw new Error("Failed query", { cause: new Error("timeout exceeded when trying to connect") });
+      }
+      return state.users.get(id);
+    },
     upsertUser: async (u: any) => {
       const row = { ...state.users.get(u.id), ...u };
       state.users.set(u.id, row);
@@ -60,6 +68,7 @@ vi.mock("../storage", () => {
           (f.isPublic === undefined || s.isPublic === f.isPublic) &&
           (!f.favorites || s.isFavorite === true),
       );
+      state.lastFilters = f;
       if (f.offset) list = list.slice(f.offset);
       if (f.limit !== undefined) list = list.slice(0, f.limit);
       return list;
@@ -90,9 +99,17 @@ vi.mock("../storage", () => {
       state.snippets.set(id, { ...state.snippets.get(id), shareId });
       return shareId;
     },
-    toggleSnippetPublic: async (id: number, target?: boolean) => {
+    getSnippetUsage: async (userId: string) => {
+      const own = [...state.snippets.values()].filter((s) => s.userId === userId);
+      return {
+        snippets: own.length,
+        publicSnippets: own.filter((s) => s.isPublic).length,
+        codeBytes: own.reduce((n, s) => n + s.code.length, 0),
+        ...state.usage,
+      };
+    },
+    setSnippetPublic: async (id: number, isPublic: boolean) => {
       const cur = state.snippets.get(id);
-      const isPublic = target ?? !cur.isPublic;
       const row = { ...cur, isPublic, shareId: isPublic && !cur.shareId ? `share-${id}` : cur.shareId };
       state.snippets.set(id, row);
       return row;
@@ -189,7 +206,7 @@ const BOB = { Authorization: "Bearer token-bob" };
 
 async function makeApp() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" })); // as in server/index.ts
   await registerRoutes(app);
   return app;
 }
@@ -201,7 +218,9 @@ beforeEach(() => {
   state.comments.clear();
   state.items.length = 0;
   state.nextId = 100;
+  state.usage = null;
   db.fail = false;
+  db.busy = false;
 
   state.users.set("alice", { id: "alice", email: "alice@example.test", displayName: "Alice" });
   state.users.set("bob", { id: "bob", email: "bob@example.test", displayName: "Bob" });
@@ -527,7 +546,7 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     expect(shared.body.shareId).toBe("share-3");
 
     expect((await request(app).post("/api/snippets/1/publish").set(BOB)).status).toBe(403);
-    const pub = await request(app).post("/api/snippets/1/publish").set(ALICE);
+    const pub = await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic: true });
     expect(pub.status).toBe(200);
     expect(pub.body.isPublic).toBe(true);
   });
@@ -754,7 +773,7 @@ describe("snippet responses never carry the owner's Firebase UID", () => {
       await request(app).post("/api/snippets").set(ALICE).send({ title: "n", code: "x()" }),
       await request(app).put("/api/snippets/1").set(ALICE).send({ title: "a-private-2", code: "secret()", language: "python" }),
       await request(app).post("/api/snippets/1/favorite").set(ALICE),
-      await request(app).post("/api/snippets/1/publish").set(ALICE),
+      await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic: true }),
     ];
     for (const res of responses) {
       expect(res.status).toBeLessThan(300);
@@ -802,13 +821,13 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
     });
   });
 
-  it("GET /api/public/snippets and /:id mark owner with Cache-Control: private, no-cache and redact favorites for others", async () => {
+  it("GET /api/public/snippets and /:id mark owner with Cache-Control: no-store and redact favorites for others", async () => {
     const app = await makeApp();
 
-    // Owner (Alice) sees isOwner: true and her own isFavorite: true, with Cache-Control: private, no-cache
+    // Owner (Alice) sees isOwner: true and her own isFavorite: true, with Cache-Control: no-store
     const ownerList = await request(app).get("/api/public/snippets").set(ALICE);
     expect(ownerList.status).toBe(200);
-    expect(ownerList.headers["cache-control"]).toBe("private, no-cache");
+    expect(ownerList.headers["cache-control"]).toBe("no-store");
     expect(ownerList.body).toHaveLength(1);
     expect(ownerList.body[0].isOwner).toBe(true);
     expect(ownerList.body[0].isFavorite).toBe(true);
@@ -816,22 +835,22 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
 
     const ownerItem = await request(app).get("/api/public/snippets/2").set(ALICE);
     expect(ownerItem.status).toBe(200);
-    expect(ownerItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(ownerItem.headers["cache-control"]).toBe("no-store");
     expect(ownerItem.body.isOwner).toBe(true);
     expect(ownerItem.body.isFavorite).toBe(true);
     expect(ownerItem.body).not.toHaveProperty("userId");
 
-    // Another signed-in user (Bob) sees isOwner: false and isFavorite: false, with Cache-Control: private, no-cache
+    // Another signed-in user (Bob) sees isOwner: false and isFavorite: false, with Cache-Control: no-store
     const bobList = await request(app).get("/api/public/snippets").set(BOB);
     expect(bobList.status).toBe(200);
-    expect(bobList.headers["cache-control"]).toBe("private, no-cache");
+    expect(bobList.headers["cache-control"]).toBe("no-store");
     expect(bobList.body[0].isOwner).toBe(false);
     expect(bobList.body[0].isFavorite).toBe(false);
     expect(bobList.body[0]).not.toHaveProperty("userId");
 
     const bobItem = await request(app).get("/api/public/snippets/2").set(BOB);
     expect(bobItem.status).toBe(200);
-    expect(bobItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(bobItem.headers["cache-control"]).toBe("no-store");
     expect(bobItem.body.isOwner).toBe(false);
     expect(bobItem.body.isFavorite).toBe(false);
 
@@ -845,7 +864,7 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
       .get("/api/public/snippets")
       .set({ Authorization: "Bearer garbage-token" });
     expect(badTokList.status).toBe(200);
-    expect(badTokList.headers["cache-control"]).toBe("private, no-cache");
+    expect(badTokList.headers["cache-control"]).toBe("no-store");
     expect(badTokList.body[0].isOwner).toBe(false);
     expect(badTokList.body[0].isFavorite).toBe(false);
 
@@ -853,7 +872,7 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
       .get("/api/public/snippets/2")
       .set({ Authorization: "Bearer garbage-token" });
     expect(badTokItem.status).toBe(200);
-    expect(badTokItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(badTokItem.headers["cache-control"]).toBe("no-store");
     expect(badTokItem.body.isOwner).toBe(false);
     expect(badTokItem.body.isFavorite).toBe(false);
 
@@ -897,7 +916,7 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
 
     const privMeta = await request(app).get("/api/meta?visibility=private").set(ALICE);
     expect(privMeta.status).toBe(200);
-    expect(privMeta.headers["cache-control"]).toBe("private, no-cache");
+    expect(privMeta.headers["cache-control"]).toBe("no-store");
     expect(privMeta.body.languages).toEqual([{ name: "python", count: 1 }]);
     expect(privMeta.body.tags).toEqual([{ name: "alice-secret-tag", count: 1 }]);
     expect(privMeta.body.counts).toEqual({ total: 2, favorites: 2, public: 1, collections: 1 });
@@ -919,5 +938,213 @@ describe("WP2: public viewer ownership, private favorites redaction, and scoped 
     expect(anonMeta.status).toBe(200);
     expect(anonMeta.body.languages).toEqual([{ name: "go", count: 1 }]);
     expect(anonMeta.body.counts).toEqual({ total: 1, favorites: 0, public: 1, collections: 0 });
+  });
+});
+
+describe("security audit 2026-12-26", () => {
+  const post = async (path: string, body: object, who = ALICE) =>
+    request(await makeApp()).post(path).set(who).send(body);
+  const put = async (path: string, body: object, who = ALICE) =>
+    request(await makeApp()).put(path).set(who).send(body);
+
+  describe("AUTHZ-002: publishing needs an explicit value", () => {
+    it.each([undefined, {}, { isPublic: null }, { isPublic: "true" }, { ispublic: true }])(
+      "refuses %j and leaves the snippet private",
+      async (body) => {
+        const req = request(await makeApp()).post("/api/snippets/1/publish").set(ALICE);
+        const res = body === undefined ? await req : await req.send(body);
+        expect(res.status).toBe(400);
+        expect(state.snippets.get(1).isPublic).toBe(false);
+      },
+    );
+  });
+
+  describe("LOGIC-001: an edit without isPublic keeps the stored visibility", () => {
+    it.each([1, 2])("snippet %i", async (id) => {
+      const before = state.snippets.get(id).isPublic;
+      const res = await put(`/api/snippets/${id}`, { title: "t", code: "c", language: "go" });
+      expect(res.status).toBe(200);
+      expect(state.snippets.get(id).isPublic ?? before).toBe(before);
+    });
+  });
+
+  describe("INJECTION-002: field limits", () => {
+    const ok = { title: "t", code: "c", language: "go" };
+    const tooLong: [string, object][] = [
+      ["title", { title: "x".repeat(201) }],
+      ["blank title", { title: "   " }],
+      ["code", { code: "x".repeat(100_001) }],
+      ["empty code", { code: "" }],
+      ["language", { language: "x".repeat(51) }],
+      ["blank language", { language: "  " }],
+      ["description", { description: "x".repeat(5_001) }],
+      ["tag count", { tags: Array.from({ length: 31 }, (_, i) => `t${i}`) }],
+      ["tag length", { tags: ["x".repeat(51)] }],
+    ];
+
+    it.each(tooLong)("create and update refuse: %s", async (_name, bad) => {
+      const size = state.snippets.size;
+      expect((await post("/api/snippets", { ...ok, ...bad })).status).toBe(400);
+      expect((await put("/api/snippets/1", { ...ok, ...bad })).status).toBe(400);
+      expect(state.snippets.size).toBe(size);
+      expect(state.snippets.get(1).title).toBe("a-private");
+    });
+
+    it("accepts values exactly at the limits, trims, and drops blank tags", async () => {
+      const res = await post("/api/snippets", {
+        title: ` ${"x".repeat(200)} `,
+        code: "x".repeat(100_000),
+        language: "l".repeat(50),
+        description: "d".repeat(5_000),
+        tags: [...Array.from({ length: 30 }, (_, i) => `${i}`.padEnd(50, "t")), " "],
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.title).toHaveLength(200);
+      expect(res.body.tags).toHaveLength(30);
+    });
+
+    it("names the problem in the message", async () => {
+      expect((await post("/api/snippets", { ...ok, title: "x".repeat(201) })).body.message).toBe(
+        "Title cannot exceed 200 characters",
+      );
+      expect((await post("/api/snippets", { title: "t" })).body.message).toBe("Code is required");
+    });
+
+    it("import refuses only the items over a limit and says why", async () => {
+      const res = await post("/api/snippets/import", {
+        snippets: [ok, { ...ok, title: "long", code: "x".repeat(100_001) }, { ...ok, title: "y".repeat(900) }],
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.success).toHaveLength(1);
+      expect(res.body.failed[0]).toEqual({ index: 1, title: "long", reason: "Code cannot exceed 100000 characters" });
+      expect(res.body.failed[1].title).toHaveLength(200);
+    });
+
+    it("import still accepts wrong types in optional fields", async () => {
+      const res = await post("/api/snippets/import", {
+        snippets: [{ title: "t", code: "c", language: 5, description: 5, tags: "x", isPublic: "yes" }],
+      });
+      expect(res.body.success).toHaveLength(1);
+      expect(state.snippets.get(res.body.success[0].id)).toMatchObject({ language: "text", isPublic: false });
+    });
+
+    it("limits comments and collections on create and update alike", async () => {
+      for (const content of ["", "   ", "x".repeat(10_001)]) {
+        expect((await post("/api/snippets/2/comments", { content }, BOB)).status).toBe(400);
+        expect((await put("/api/comments/51", { content }, BOB)).status).toBe(400);
+      }
+      for (const bad of [{ name: " " }, { name: "x".repeat(51) }, { name: "n", description: "x".repeat(201) }]) {
+        expect((await post("/api/collections", bad)).status).toBe(400);
+        expect((await put("/api/collections/10", bad)).status).toBe(400);
+      }
+    });
+  });
+
+  describe("INJECTION-003: list filters are bounded and a busy database answers 503", () => {
+    const many = Array.from({ length: 31 }, (_, i) => `tag=t${i}`).join("&");
+    it.each([`search=${"a".repeat(201)}`, `tag=${"a".repeat(51)}`, `language=${"a".repeat(51)}`, many])(
+      "refuses an oversized filter: %s",
+      async (query) => {
+        const app = await makeApp();
+        expect((await request(app).get(`/api/public/snippets?${query}`)).status).toBe(400);
+        expect((await request(app).get(`/api/snippets?${query}`).set(ALICE)).status).toBe(400);
+      },
+    );
+
+    it("accepts a 200-character search", async () => {
+      const app = await makeApp();
+      expect((await request(app).get(`/api/public/snippets?search=${"a".repeat(200)}`)).status).toBe(200);
+    });
+
+    it("does not turn a busy database into a sign-out or an anonymous answer", async () => {
+      db.busy = true;
+      const app = await makeApp();
+      expect((await request(app).get("/api/snippets").set(ALICE)).status).toBe(503);
+      expect((await request(app).get("/api/meta").set(ALICE)).status).toBe(503);
+    });
+  });
+
+  it("API-101: the public list is always bounded, whatever the client asks for", async () => {
+    const app = await makeApp();
+    await request(app).get("/api/public/snippets");
+    expect(state.lastFilters).toMatchObject({ isPublic: true, limit: 500, maxCodeBytes: 5_000_000 });
+    await request(app).get("/api/public/snippets?limit=99999");
+    expect(state.lastFilters).toMatchObject({ limit: 500, maxCodeBytes: 5_000_000 });
+    await request(app).get("/api/public/snippets?limit=20");
+    expect(state.lastFilters.limit).toBe(20);
+    await request(app).get("/api/snippets").set(ALICE);
+    expect(state.lastFilters).toEqual({ userId: "alice" });
+  });
+
+  it("VER-001: an unverified address gets no session, no row and no private data", async () => {
+    const app = await makeApp();
+    const login = await request(app).post("/api/auth/user").send({ idToken: "token-unverified" });
+    expect(login.status).toBe(403);
+    expect(state.users.has("unverified")).toBe(false);
+
+    // Also when a row from before this rule exists.
+    state.users.set("unverified", { id: "unverified", email: null, displayName: "U" });
+    state.snippets.set(4, { ...state.snippets.get(1), id: 4, userId: "unverified" });
+    const who = { Authorization: "Bearer token-unverified" };
+    expect((await request(app).get("/api/snippets").set(who)).status).toBe(403);
+    expect((await request(app).post("/api/snippets").set(who).send({ title: "t", code: "c" })).status).toBe(403);
+    expect((await request(app).get("/api/snippets/4").set(who)).status).toBe(404);
+    expect((await request(app).get("/api/public/snippets").set(who)).status).toBe(200);
+  });
+
+  describe("API-106: storage quotas", () => {
+    const body = { title: "t", code: "c", language: "go" };
+
+    it("refuses new snippets when the library is full, but still allows edits, unpublishing and deletes", async () => {
+      state.usage = { snippets: 5_000, publicSnippets: 501, codeBytes: 60_000_000 };
+      const res = await post("/api/snippets", body);
+      expect(res.status).toBe(409);
+      expect(res.body.message).toContain("5000 snippets");
+      const imported = await post("/api/snippets/import", { snippets: [body] });
+      expect(imported.body.success).toEqual([]);
+      expect(imported.body.failed[0].reason).toContain("5000 snippets");
+
+      expect((await put("/api/snippets/2", { ...body, code: "short" })).status).toBe(200);
+      expect((await post("/api/snippets/2/publish", { isPublic: false })).status).toBe(200);
+      expect((await request(await makeApp()).delete("/api/snippets/1").set(ALICE)).status).toBe(204);
+    });
+
+    it("limits public snippets on every path that publishes", async () => {
+      state.usage = { publicSnippets: 500 };
+      expect((await post("/api/snippets", { ...body, isPublic: true })).status).toBe(409);
+      expect((await put("/api/snippets/1", { ...body, isPublic: true })).status).toBe(409);
+      expect((await post("/api/snippets/1/publish", { isPublic: true })).status).toBe(409);
+      expect((await post("/api/snippets", body)).status).toBe(201);
+      expect((await post("/api/snippets/2/publish", { isPublic: true })).status).toBe(200); // already public
+    });
+
+    it("counts within one import, so a batch cannot run past the limit", async () => {
+      state.usage = { publicSnippets: 499 };
+      const pub = { ...body, isPublic: true };
+      const res = await post("/api/snippets/import", { snippets: [pub, pub, body] });
+      expect(res.body.success).toHaveLength(2);
+      expect(res.body.failed.map((f: any) => f.index)).toEqual([1]);
+    });
+
+    it("limits the size of the code, also when a snippet grows", async () => {
+      state.usage = { codeBytes: 49_999_990 };
+      expect((await post("/api/snippets", { ...body, code: "x".repeat(11) })).status).toBe(409);
+      expect((await put("/api/snippets/1", { ...body, code: "\u20ac".repeat(10) })).status).toBe(409);
+      expect((await put("/api/snippets/1", { ...body, code: "x" })).status).toBe(200);
+    });
+  });
+
+  it("WEB-103: answers to signed-in callers are never stored; anonymous ones vary on Authorization", async () => {
+    state.items.push({ collectionId: 10, snippetId: 1 });
+    const app = await makeApp();
+    for (const path of ["/api/snippets", "/api/snippets/1", "/api/snippets/export", "/api/auth/me", "/api/collections",
+      "/api/collections/10/snippets", "/api/snippets/1/comments", "/api/meta", "/api/tags", "/api/languages"]) {
+      const res = await request(app).get(path).set(ALICE);
+      expect(res.status, path).toBe(200);
+      expect(res.headers["cache-control"], path).toBe("no-store");
+    }
+    const anon = await request(app).get("/api/public/snippets");
+    expect(anon.headers["cache-control"]).toBeUndefined();
+    expect(anon.headers.vary).toMatch(/Authorization/i);
   });
 });

@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Editing a snippet sends its visibility only when you change it in the editor, so an edit on an out-of-date page can no longer publish a snippet that was made private elsewhere. Publishing from the editor now asks for confirmation.
+- `POST /api/snippets/:id/publish` requires `isPublic` in the body. A request without it is refused instead of toggling the visibility.
+- Imported snippets are private by default. The dialog shows how many are marked public in the file and publishes them only after an explicit opt-in.
+- The server accepts only accounts with a verified email address, and the schema no longer requires email addresses to be unique.
+- Create, update and import share one set of field limits (code: 100,000 characters). Comments and collections are limited as well, and search and filter values are bounded.
+- Per-user quotas: 5,000 snippets, 500 public snippets and 50 MB of code.
+- The public snippet list returns at most 500 snippets or 5 MB of code per response.
+- Database statements stop after 10 seconds and waiting for a connection after 5 seconds. The API then answers 503.
+- Very long code and very long lines are shown without syntax highlighting, and previews are shortened, so one snippet cannot freeze a page.
+- API responses to signed-in callers are sent with `Cache-Control: no-store`.
+- Share links encode the share id, and the client rejects API responses that are not JSON.
+
 ## [3.3.0] — 2026-12-26
 
 ### Added

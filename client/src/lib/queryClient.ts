@@ -186,6 +186,9 @@ export function getQueryFn<T>({
     }
 
     await throwIfResNotOk(res);
+    if (!res.headers.get("content-type")?.includes("application/json")) {
+      throw new Error("Unexpected non-JSON response");
+    }
     const data = (await res.json()) as T;
 
     if (sessionChanged()) {

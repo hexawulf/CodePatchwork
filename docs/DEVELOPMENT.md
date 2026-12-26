@@ -68,10 +68,12 @@
 | Security | `GET /.well-known/security.txt`, `POST /api/csp-report` |
 | Auth | `POST /api/auth/user`, `GET /api/auth/me` |
 | Library & Meta | `GET /api/meta`, `GET /api/languages`, `GET /api/tags` |
-| Snippets | `GET/POST /api/snippets` (`search`, `language`, `tag`, `favorites`, `visibility`, `limit`, `offset`), `GET/PUT/DELETE /api/snippets/:id`, `GET /api/snippets/:id/collections`, `POST /api/snippets/:id/favorite`, `POST /api/snippets/:id/share`, `POST /api/snippets/:id/publish`, `GET /api/snippets/export`, `POST /api/snippets/import` |
+| Snippets | `GET/POST /api/snippets` (`search`, `language`, `tag`, `favorites`, `visibility`, `limit`, `offset`), `GET/PUT/DELETE /api/snippets/:id`, `GET /api/snippets/:id/collections`, `POST /api/snippets/:id/favorite`, `POST /api/snippets/:id/share`, `POST /api/snippets/:id/publish` (body `{ "isPublic": true \| false }`, required), `GET /api/snippets/export`, `POST /api/snippets/import` |
 | Public & Raw | `GET /api/public/snippets`, `GET /api/public/snippets/:id`, `GET /api/shared/:shareId`, `GET /api/shared/:shareId/raw` |
 | Collections | `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/:id`, `GET /api/collections/:id/snippets`, `POST/DELETE /api/collections/:collectionId/snippets/:snippetId` |
 | Comments | `GET/POST /api/snippets/:snippetId/comments`, `PUT/DELETE /api/comments/:id` |
+
+Field limits and per-user quotas are defined once, in `shared/limits.ts`. A value over a limit is answered with 400, a full library with 409, and a database timeout with 503. `GET /api/public/snippets` returns at most 500 snippets or 5 MB of code per response; to read on, raise `offset` by the number of snippets received.
 
 ## Production Deployment (Lean Install)
 

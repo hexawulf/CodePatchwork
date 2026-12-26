@@ -6,6 +6,7 @@ import {
   comments, type Comment, type InsertComment,
   type LibraryMeta,
 } from "@shared/schema";
+import { LIMITS } from "@shared/limits";
 import type { CommentView } from "@shared/types";
 import { eq, and, or, inArray, isNotNull, ilike, sql, desc, asc } from "drizzle-orm";
 import { randomBytes } from "crypto";
@@ -30,6 +31,15 @@ export interface SnippetFilters {
   userId?: string;
   limit?: number;
   offset?: number;
+  /** Stop the list before the first row that takes the summed code size over this many bytes. */
+  maxCodeBytes?: number;
+}
+
+/** What one user stores, for the quotas in shared/limits.ts. */
+export interface SnippetUsage {
+  snippets: number;
+  publicSnippets: number;
+  codeBytes: number;
 }
 
 export interface IStorage {
@@ -43,6 +53,7 @@ export interface IStorage {
   deleteSnippet(id: number): Promise<void>;
   incrementSnippetViewCount(id: number): Promise<void>;
   toggleSnippetFavorite(id: number): Promise<Snippet>;
+  getSnippetUsage(userId: string): Promise<SnippetUsage>;
 
   getLanguages(userId?: string): Promise<string[]>;
   getTags(userId?: string): Promise<string[]>;
@@ -61,7 +72,7 @@ export interface IStorage {
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
   generateShareId(snippetId: number): Promise<string>;
-  toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet>;
+  setSnippetPublic(snippetId: number, isPublic: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
   getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;
@@ -149,6 +160,31 @@ export class DatabaseStorage implements IStorage {
       conditions.push(sql`${snippets.isPublic} IS NOT TRUE`);
     }
 
+    if (filters?.maxCodeBytes !== undefined) {
+      // Sizes first: the code itself is read only for the rows that fit.
+      const sizes = await db
+        .select({ id: snippets.id, bytes: sql<number>`octet_length(${snippets.code})` })
+        .from(snippets)
+        .where(and(...conditions))
+        .orderBy(desc(snippets.updatedAt), desc(snippets.id))
+        .limit(filters.limit ?? LIMITS.publicListRows)
+        .offset(filters.offset ?? 0);
+      const ids: number[] = [];
+      let total = 0;
+      for (const row of sizes) {
+        total += row.bytes;
+        if (total > filters.maxCodeBytes) break;
+        ids.push(row.id);
+      }
+      if (ids.length === 0) return [];
+      // The conditions again: a snippet may have been made private in between.
+      return db
+        .select()
+        .from(snippets)
+        .where(and(inArray(snippets.id, ids), ...conditions))
+        .orderBy(desc(snippets.updatedAt), desc(snippets.id));
+    }
+
     const base = db.select().from(snippets);
     const filtered = conditions.length > 0 ? base.where(and(...conditions)) : base;
     const ordered = filtered.orderBy(desc(snippets.updatedAt));
@@ -196,8 +232,8 @@ export class DatabaseStorage implements IStorage {
         language: snippet.language,
         description: snippet.description || null,
         tags: snippet.tags || null,
-        isFavorite: snippet.isFavorite,
-        // undefined leaves the column unchanged
+        // undefined leaves a column unchanged
+        isFavorite: snippet.isFavorite ?? undefined,
         isPublic: snippet.isPublic ?? undefined,
         updatedAt: new Date(),
       })
@@ -238,6 +274,18 @@ export class DatabaseStorage implements IStorage {
     if (!row) {
       throw new Error(`Snippet with id ${id} not found`);
     }
+    return row;
+  }
+
+  async getSnippetUsage(userId: string): Promise<SnippetUsage> {
+    const [row] = await db
+      .select({
+        snippets: sql<number>`count(*)::int`,
+        publicSnippets: sql<number>`(count(*) FILTER (WHERE ${snippets.isPublic}))::int`,
+        codeBytes: sql<number>`coalesce(sum(octet_length(${snippets.code})), 0)::float8`,
+      })
+      .from(snippets)
+      .where(eq(snippets.userId, userId));
     return row;
   }
 
@@ -458,13 +506,12 @@ export class DatabaseStorage implements IStorage {
     return shareId;
   }
 
-  async toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet> {
+  async setSnippetPublic(snippetId: number, isPublic: boolean): Promise<Snippet> {
     const current = await this.getSnippet(snippetId);
     if (!current) {
       throw new Error(`Snippet with ID ${snippetId} not found`);
     }
 
-    const isPublic = target ?? !current.isPublic;
     const shareId = isPublic && !current.shareId ? newShareId() : current.shareId;
 
     const [updated] = await db
