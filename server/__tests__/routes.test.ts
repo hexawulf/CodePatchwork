@@ -176,7 +176,7 @@ vi.mock("../storage", () => {
 });
 
 import { registerRoutes } from "../routes";
-import { htmlForPath, injectShareMeta, pathnameFromOriginalUrl, setCanonical, stripStaticIntro } from "../vite";
+import { htmlForPath, injectShareMeta, pathnameFromOriginalUrl, setCanonical, stripStaticIntro } from "../static";
 
 const ALICE = { Authorization: "Bearer token-alice" };
 const BOB = { Authorization: "Bearer token-bob" };

@@ -6,7 +6,7 @@ import path from "path";
 import { initializeApp, cert } from "firebase-admin/app";
 import express, { Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
-import { setupVite, serveStatic } from "./vite";
+import { serveStatic } from "./static";
 import { apiLimiter, authLimiter, writeLimiter } from "./middleware/rateLimit";
 import { CSP_REPORT_PATH, createCspReportRouter, installSecurityHeaders } from "./middleware/csp";
 import logger from "./logger";
@@ -16,6 +16,14 @@ if (process.env.NODE_ENV === "production") {
 }
 
 /* ── 1. Firebase Admin setup ──────────────────────────────────── */
+if (process.env.FIREBASE_AUTH_EMULATOR_HOST && process.env.NODE_ENV !== "test") {
+  const msg =
+    "FIREBASE_AUTH_EMULATOR_HOST is set outside NODE_ENV=test; refusing to start with disabled token signature verification.";
+  process.stderr.write(`${msg}\n`);
+  logger.error(msg);
+  process.exit(1);
+}
+
 const credentialsEnv = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 if (credentialsEnv) {
   const svcPath = path.resolve(process.cwd(), credentialsEnv);
@@ -48,9 +56,11 @@ app.use(CSP_REPORT_PATH, createCspReportRouter());
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false }));
 
-/* ── 3. Helmet security headers (enforcing CSP + report-only WEB-001 probe) ── */
+/* ── 3. Helmet security headers (enforcing CSP without unsafe-eval + stricter report-only probe) ── */
 installSecurityHeaders(app, {
   authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
+  // CSP_ALLOW_EVAL=on is the rollback switch to restore 'unsafe-eval' without a rebuild.
+  allowEval: process.env.CSP_ALLOW_EVAL === "on",
   // CSP_REPORT_ONLY=off is the rollback switch for the report-only policy.
   reportOnly: process.env.CSP_REPORT_ONLY !== "off",
 });
@@ -93,6 +103,7 @@ app.use((req, res, next) => {
   });
 
   if (app.get("env") === "development") {
+    const { setupVite } = await import("./viteDev");
     await setupVite(app, server);
   } else {
     serveStatic(app);

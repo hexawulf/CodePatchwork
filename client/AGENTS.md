@@ -2,8 +2,8 @@
 
 ## Package Identity
 
-**What**: React 18 frontend for CodePatchwork (visual code snippet manager)  
-**Tech**: TypeScript + Vite + TailwindCSS + Shadcn UI + TanStack Query + Wouter
+**What**: React 19 frontend for CodePatchwork (visual code snippet manager)  
+**Tech**: TypeScript + Vite 8 + TailwindCSS 4 + Shadcn UI + TanStack Query + Wouter + ESLint 10
 
 ---
 

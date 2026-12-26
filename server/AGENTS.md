@@ -2,8 +2,8 @@
 
 ## Package Identity
 
-**What**: Express backend API for CodePatchwork  
-**Tech**: TypeScript + Express + PostgreSQL + Drizzle ORM + Firebase Admin SDK
+**What**: Express 5 backend API for CodePatchwork (Node.js 24.12+)  
+**Tech**: TypeScript + Express 5 + PostgreSQL + Drizzle ORM + Firebase Admin SDK + ESLint 10
 
 ---
 
@@ -50,7 +50,9 @@ server/
 ├── storage.ts       # Database operations (implements IStorage)
 ├── db.ts            # PostgreSQL connection pool
 ├── logger.ts        # Winston logger configuration (LOG_DIR configurable)
-├── vite.ts          # Vite dev middleware + static serving + OG meta injection
+├── static.ts        # Production static serving, /.well-known/security.txt, OG meta injection
+├── viteDev.ts       # Dev-only Vite middleware (runtime dynamic import; never bundled statically)
+├── vite.ts          # Compatibility re-export of static.ts helpers
 └── __tests__/       # Vitest unit, route, rate-limit, and PostgreSQL integration tests
 ```
 

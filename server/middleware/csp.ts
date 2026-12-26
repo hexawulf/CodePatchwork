@@ -11,13 +11,22 @@ export const CSP_REPORT_GROUP = "csp-endpoint";
 interface DirectiveOptions {
   authDomain?: string;
   allowEval: boolean;
+  allowInlineScript: boolean;
+  allowFirebaseioScript: boolean;
 }
 
 /**
- * CSP directives. The key order matches the 3.0.1 policy so the enforcing header stays
- * byte-identical; only `allowEval: false` (report-only) removes 'unsafe-eval'.
+ * CSP directives. The key order matches the 3.0.1 policy so `allowEval: true`
+ * (`CSP_ALLOW_EVAL=on`) restores the 3.0.1 enforcing header byte-for-byte.
+ * Default enforcing drops 'unsafe-eval'; report-only also drops 'unsafe-inline'
+ * and https://*.firebaseio.com from script-src.
  */
-function buildDirectives({ authDomain, allowEval }: DirectiveOptions) {
+function buildDirectives({
+  authDomain,
+  allowEval,
+  allowInlineScript,
+  allowFirebaseioScript,
+}: DirectiveOptions) {
   const frameSrc = [
     "https://accounts.google.com",
     "https://*.firebaseapp.com",
@@ -27,11 +36,11 @@ function buildDirectives({ authDomain, allowEval }: DirectiveOptions) {
     defaultSrc: ["'self'"],
     scriptSrc: [
       "'self'",
-      "'unsafe-inline'",
+      ...(allowInlineScript ? ["'unsafe-inline'"] : []),
       ...(allowEval ? ["'unsafe-eval'"] : []),
       "https://www.gstatic.com",
       "https://apis.google.com",
-      "https://*.firebaseio.com",
+      ...(allowFirebaseioScript ? ["https://*.firebaseio.com"] : []),
       "https://*.firebaseapp.com",
     ],
     styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
@@ -52,20 +61,29 @@ function buildDirectives({ authDomain, allowEval }: DirectiveOptions) {
 export interface SecurityHeaderOptions {
   /** Firebase auth domain, added to frame-src. */
   authDomain?: string;
-  /** Send the report-only policy without 'unsafe-eval' (WEB-001 evidence). Default true. */
+  /** Send the stricter report-only policy (drops 'unsafe-inline' and firebaseio from script-src). Default true. */
   reportOnly?: boolean;
+  /** Rollback switch (`CSP_ALLOW_EVAL=on`) to restore 'unsafe-eval' in the enforcing policy. Default false. */
+  allowEval?: boolean;
 }
 
-/** Helmet headers: the enforcing CSP plus, optionally, a report-only CSP without 'unsafe-eval'. */
+/** Helmet headers: enforcing CSP without 'unsafe-eval' (unless allowEval is true) plus stricter report-only probe. */
 export function installSecurityHeaders(app: Express, options: SecurityHeaderOptions = {}): void {
-  const { authDomain, reportOnly = true } = options;
+  const { authDomain, reportOnly = true, allowEval = false } = options;
 
   app.use(
     helmet({
       referrerPolicy: { policy: "strict-origin-when-cross-origin" },
       crossOriginOpenerPolicy: { policy: "unsafe-none" },
       crossOriginEmbedderPolicy: false,
-      contentSecurityPolicy: { directives: buildDirectives({ authDomain, allowEval: true }) },
+      contentSecurityPolicy: {
+        directives: buildDirectives({
+          authDomain,
+          allowEval,
+          allowInlineScript: true,
+          allowFirebaseioScript: true,
+        }),
+      },
     }),
   );
 
@@ -74,7 +92,12 @@ export function installSecurityHeaders(app: Express, options: SecurityHeaderOpti
   const reportOnlyPolicy = helmet.contentSecurityPolicy({
     reportOnly: true,
     directives: {
-      ...buildDirectives({ authDomain, allowEval: false }),
+      ...buildDirectives({
+        authDomain,
+        allowEval: false,
+        allowInlineScript: false,
+        allowFirebaseioScript: false,
+      }),
       // Ignored (with a console warning) in report-only policies.
       upgradeInsecureRequests: null,
       reportUri: [CSP_REPORT_PATH],

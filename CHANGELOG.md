@@ -4,6 +4,27 @@ All notable changes to CodePatchwork are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Added MIT `LICENSE`, declared `"engines": { "node": ">=24.12" }`, updated Node/React/ESLint versions in `README.md` and `AGENTS.md`, moved API reference and lean `--omit=dev` deployment steps to `docs/DEVELOPMENT.md` (keeping `README.md` under 160 lines), and removed the superseded `INTEGRATION_TESTS.md` outline now covered by `e2e/signed-in.spec.ts` and `e2e/smoke.spec.ts`.
+
+### Security
+- Removed `'unsafe-eval'` from the enforcing `Content-Security-Policy` (`script-src`), with `CSP_ALLOW_EVAL=on` available as a zero-rebuild rollback switch; WEB-001 is fixed in code pending post-deploy Google popup sign-in verification in Chromium and Firefox.
+- Tightened the `Content-Security-Policy-Report-Only` probe to also drop `'unsafe-inline'` and `https://*.firebaseio.com` from `script-src` for the next CSP hardening step.
+- Served RFC 9116 `/.well-known/security.txt` as `text/plain` (`Contact: mailto:dev@0xwulf.dev`) and added `scripts/check-no-leaks.mjs` in CI to scan tracked files and `dist/` for private IPs, home paths, personal emails, and optional `LEAK_GUARD_HOSTNAMES`.
+
+### CI & Release
+- Gated `.github/workflows/release.yml` behind `verify` (`scripts/verify-release.sh` checking strict `vX.Y.Z` tag format, `origin/main` ancestry, `package.json` version parity, and non-empty `CHANGELOG.md` notes) and `gate` (reusable `.github/workflows/ci.yml` via `workflow_call`), restricting write permissions to `publish` only.
+- Extracted release archive/SBOM/checksum generation into `scripts/build-release-assets.sh` and added the `Release dry run & production install` CI job with `npm audit --omit=dev` and `scripts/prod-install-smoke.sh`.
+- Added signed-in Playwright E2E suite (`e2e/signed-in.spec.ts`) using Vite `--mode e2e` client stubs and a loopback `FIREBASE_AUTH_EMULATOR_HOST` lookup stub with zero server auth bypasses, plus a production guard refusing `FIREBASE_AUTH_EMULATOR_HOST` outside `NODE_ENV=test` and `scripts/check-prod-bundle.mjs` verifying no E2E stubs enter production `dist/`.
+- Enforced zero-skip/zero-flaky gates (`e2e/assert-results.mjs`, `scripts/assert-vitest-results.mjs`, Playwright `retries: 0`, fail-closed PostgreSQL integration in CI), shared read-only live guard (`e2e/fixtures.ts` covering both `page` and `request`), 80% line coverage floor on `server/**` + `shared/**` with real 429 tests for all three rate limiters, and a 215,000-byte gzip first-load JS bundle budget (`scripts/check-bundle-budget.mjs`).
+
+### Fixed
+- Isolated dev-only Vite middleware into `server/viteDev.ts` using runtime `await import("vite")` and `loadConfigFromFile`, moving production static serving into `server/static.ts` so `dist/index.js` runs cleanly under `npm ci --omit=dev`.
+- Batched JSON snippet imports on the client (`client/src/lib/importBatcher.ts`, `ImportExportDialog.tsx`) to at most 100 snippets and 900 KB UTF-8 JSON per request with live progress, oversized-item reporting by title, and resumable retry of unsent items on failure or rate limit without changing server body or batch limits. The dialog stays open while an import runs, and it warns before a retry when a proxy or a dropped connection leaves a batch unconfirmed.
+- Shift+Tab now leaves the code field of the snippet dialog, which used to trap keyboard focus.
+
 ## [3.1.1] — 2026-12-06
 
 ### Security

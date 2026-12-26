@@ -3,7 +3,7 @@
 ## Project Snapshot
 
 **Type**: Full-stack TypeScript web application (single project, not a monorepo)  
-**Stack**: React 18 + Vite (frontend) | Express + PostgreSQL (backend) | Firebase Auth  
+**Stack**: React 19 + Vite 8 (frontend) | Express 5 + PostgreSQL (backend) | Node.js 24.12+ | Firebase Auth  
 **Architecture**: Client/server with shared types via `shared/` directory  
 **Note**: Sub-directories have their own detailed AGENTS.md files — always check the closest one to your working file.
 
@@ -168,8 +168,8 @@ Before creating a PR, ensure:
 
 | Layer | Technologies |
 |-------|-------------|
-| **Frontend** | React 18, TypeScript, Vite, TailwindCSS, Shadcn UI, Prism.js, Wouter, TanStack Query |
-| **Backend** | Express, TypeScript, esbuild, Firebase Admin, Helmet, express-rate-limit, Winston |
+| **Frontend** | React 19, TypeScript, Vite 8, TailwindCSS 4, Shadcn UI, Prism.js, Wouter, TanStack Query |
+| **Backend** | Node.js 24.12+, Express 5, TypeScript, esbuild, Firebase Admin, Helmet, express-rate-limit, Winston |
 | **Database** | PostgreSQL, Drizzle ORM, Drizzle Kit |
 | **Auth** | Firebase Authentication (Google OAuth + Email/Password) |
 | **Validation** | Zod (schemas in `shared/schema.ts`) |
