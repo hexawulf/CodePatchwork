@@ -8,39 +8,56 @@ export const CSP_REPORT_PATH = "/api/csp-report";
 /** Reporting API group name, advertised in the Reporting-Endpoints header. */
 export const CSP_REPORT_GROUP = "csp-endpoint";
 
-interface DirectiveOptions {
-  authDomain?: string;
-  allowEval: boolean;
-  allowInlineScript: boolean;
-  allowFirebaseioScript: boolean;
+type Directives = Record<string, string[] | null>;
+
+const REPORTING: Directives = {
+  reportUri: [CSP_REPORT_PATH],
+  reportTo: [CSP_REPORT_GROUP],
+};
+
+/**
+ * The policy. Scripts come from this origin and from apis.google.com, which the Firebase sign-in
+ * popup needs; there is no 'unsafe-inline' and no host where other people can publish files.
+ * The popup also needs the project's own auth domain as a frame.
+ *
+ * In a random sample of page loads Google's script also sends telemetry to
+ * apis.google.com/js/gen_204, which redirects to www.google.com. That stays blocked on purpose:
+ * sign-in works without it, and the violation reports about it are harmless.
+ */
+function strictDirectives(authDomain?: string): Directives {
+  return {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'", "https://apis.google.com"],
+    styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+    fontSrc: ["'self'", "https://fonts.gstatic.com"],
+    connectSrc: [
+      "'self'",
+      "https://identitytoolkit.googleapis.com",
+      "https://securetoken.googleapis.com",
+      "https://www.googleapis.com",
+    ],
+    frameSrc: [
+      "https://accounts.google.com",
+      authDomain ? `https://${authDomain}` : "https://*.firebaseapp.com",
+    ],
+    imgSrc: ["'self'", "data:", "https://*.googleusercontent.com"],
+  };
 }
 
 /**
- * CSP directives. The key order matches the 3.0.1 policy so `allowEval: true`
- * (`CSP_ALLOW_EVAL=on`) restores the 3.0.1 enforcing header byte-for-byte.
- * Default enforcing drops 'unsafe-eval'; report-only also drops 'unsafe-inline'
- * and https://*.firebaseio.com from script-src.
+ * The policy of 3.2.0 to 3.3.1, kept as a rollback (`CSP_RELAXED=on`). With `allowEval`
+ * (`CSP_ALLOW_EVAL=on`) it is the 3.0.1 policy. The key order keeps both byte-for-byte identical.
  */
-function buildDirectives({
-  authDomain,
-  allowEval,
-  allowInlineScript,
-  allowFirebaseioScript,
-}: DirectiveOptions) {
-  const frameSrc = [
-    "https://accounts.google.com",
-    "https://*.firebaseapp.com",
-    ...(authDomain ? [`https://${authDomain}`] : []),
-  ];
+function relaxedDirectives(authDomain: string | undefined, allowEval: boolean): Directives {
   return {
     defaultSrc: ["'self'"],
     scriptSrc: [
       "'self'",
-      ...(allowInlineScript ? ["'unsafe-inline'"] : []),
+      "'unsafe-inline'",
       ...(allowEval ? ["'unsafe-eval'"] : []),
       "https://www.gstatic.com",
       "https://apis.google.com",
-      ...(allowFirebaseioScript ? ["https://*.firebaseio.com"] : []),
+      "https://*.firebaseio.com",
       "https://*.firebaseapp.com",
     ],
     styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
@@ -53,23 +70,37 @@ function buildDirectives({
       "https://*.firebaseio.com",
       "https://*.firebaseapp.com",
     ],
-    frameSrc,
+    frameSrc: [
+      "https://accounts.google.com",
+      "https://*.firebaseapp.com",
+      ...(authDomain ? [`https://${authDomain}`] : []),
+    ],
     imgSrc: ["'self'", "data:", "https://*.googleusercontent.com"],
   };
 }
 
 export interface SecurityHeaderOptions {
-  /** Firebase auth domain, added to frame-src. */
+  /** Firebase auth domain, the only Firebase host allowed in frame-src. */
   authDomain?: string;
-  /** Send the stricter report-only policy (drops 'unsafe-inline' and firebaseio from script-src). Default true. */
-  reportOnly?: boolean;
-  /** Rollback switch (`CSP_ALLOW_EVAL=on`) to restore 'unsafe-eval' in the enforcing policy. Default false. */
+  /** Let the browser report violations to CSP_REPORT_PATH. Default true. */
+  reports?: boolean;
+  /** Rollback switch (`CSP_RELAXED=on`): enforce the older policy, send the strict one as report-only. */
+  relaxed?: boolean;
+  /** Rollback switch (`CSP_ALLOW_EVAL=on`): like `relaxed`, plus 'unsafe-eval'. */
   allowEval?: boolean;
 }
 
-/** Helmet headers: enforcing CSP without 'unsafe-eval' (unless allowEval is true) plus stricter report-only probe. */
+/** Helmet headers with the enforcing CSP; violations are reported to this server. */
 export function installSecurityHeaders(app: Express, options: SecurityHeaderOptions = {}): void {
-  const { authDomain, reportOnly = true, allowEval = false } = options;
+  const { authDomain, reports = true, allowEval = false } = options;
+  const relaxed = options.relaxed === true || allowEval;
+
+  if (reports) {
+    app.use((_req, res, next) => {
+      res.setHeader("Reporting-Endpoints", `${CSP_REPORT_GROUP}="${CSP_REPORT_PATH}"`);
+      next();
+    });
+  }
 
   app.use(
     helmet({
@@ -77,38 +108,26 @@ export function installSecurityHeaders(app: Express, options: SecurityHeaderOpti
       crossOriginOpenerPolicy: { policy: "unsafe-none" },
       crossOriginEmbedderPolicy: false,
       contentSecurityPolicy: {
-        directives: buildDirectives({
-          authDomain,
-          allowEval,
-          allowInlineScript: true,
-          allowFirebaseioScript: true,
-        }),
+        directives: relaxed
+          ? relaxedDirectives(authDomain, allowEval)
+          : { ...strictDirectives(authDomain), ...(reports ? REPORTING : {}) },
       },
     }),
   );
 
-  if (!reportOnly) return;
-
-  const reportOnlyPolicy = helmet.contentSecurityPolicy({
-    reportOnly: true,
-    directives: {
-      ...buildDirectives({
-        authDomain,
-        allowEval: false,
-        allowInlineScript: false,
-        allowFirebaseioScript: false,
+  if (relaxed && reports) {
+    app.use(
+      helmet.contentSecurityPolicy({
+        reportOnly: true,
+        directives: {
+          ...strictDirectives(authDomain),
+          // Ignored (with a console warning) in report-only policies.
+          upgradeInsecureRequests: null,
+          ...REPORTING,
+        },
       }),
-      // Ignored (with a console warning) in report-only policies.
-      upgradeInsecureRequests: null,
-      reportUri: [CSP_REPORT_PATH],
-      reportTo: [CSP_REPORT_GROUP],
-    },
-  });
-  app.use((_req, res, next) => {
-    res.setHeader("Reporting-Endpoints", `${CSP_REPORT_GROUP}="${CSP_REPORT_PATH}"`);
-    next();
-  });
-  app.use(reportOnlyPolicy);
+    );
+  }
 }
 
 export interface SanitizedCspReport {
@@ -123,7 +142,8 @@ export interface SanitizedCspReport {
 }
 
 const MAX_VALUE_LENGTH = 200;
-const MAX_REPORTS_PER_REQUEST = 10;
+/** A page rarely breaks more than one rule at a time; more entries would only fill the log. */
+const MAX_REPORTS_PER_REQUEST = 2;
 const KEYWORD = /^[a-z][a-z-]{0,30}$/i;
 const DIRECTIVE = /^[a-z][a-z-]{0,39}$/;
 
@@ -199,12 +219,13 @@ export function sanitizeCspReports(payload: unknown): SanitizedCspReport[] {
     const legacy = (payload as Record<string, unknown>)["csp-report"];
     candidates.push(legacy !== undefined ? legacy : payload);
   }
-  const out: SanitizedCspReport[] = [];
-  for (const candidate of candidates.slice(0, MAX_REPORTS_PER_REQUEST)) {
+  const out = new Map<string, SanitizedCspReport>();
+  for (const candidate of candidates) {
+    if (out.size === MAX_REPORTS_PER_REQUEST) break;
     const report = sanitizeOne(candidate);
-    if (report) out.push(report);
+    if (report) out.set(JSON.stringify(report), report);
   }
-  return out;
+  return Array.from(out.values());
 }
 
 export interface CspReportRouterOptions {

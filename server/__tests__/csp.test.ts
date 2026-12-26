@@ -26,7 +26,17 @@ const ENFORCING_3_0_1 =
 // The stricter 3.2.0 enforcing policy: drops 'unsafe-eval' from script-src, everything else identical.
 const ENFORCING_3_2_0 = ENFORCING_3_0_1.replace(" 'unsafe-eval'", "");
 
-function headerApp(opts: { authDomain?: string; reportOnly?: boolean; allowEval?: boolean } = {}) {
+// The policy since the 2026-12-26 audit: scripts only from this origin and apis.google.com.
+const STRICT =
+  "default-src 'self';base-uri 'self';font-src 'self' https://fonts.gstatic.com;form-action 'self';" +
+  "frame-ancestors 'self';img-src 'self' data: https://*.googleusercontent.com;object-src 'none';" +
+  "script-src 'self' https://apis.google.com;script-src-attr 'none';" +
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;upgrade-insecure-requests;" +
+  "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com " +
+  "https://www.googleapis.com;frame-src https://accounts.google.com https://demo-project.firebaseapp.com";
+const REPORTING = `;report-uri ${CSP_REPORT_PATH};report-to csp-endpoint`;
+
+function headerApp(opts: Parameters<typeof installSecurityHeaders>[1] = {}) {
   const app = express();
   installSecurityHeaders(app, opts);
   app.get("/", (_req, res) => res.send("ok"));
@@ -41,61 +51,48 @@ function reportApp(limit = 100) {
 }
 
 describe("CSP headers", () => {
-  it("drops 'unsafe-eval' from the enforcing policy by default while keeping all other directives identical", async () => {
-    const res = await request(headerApp()).get("/");
-    expect(res.headers["content-security-policy"]).toBe(ENFORCING_3_2_0);
-    expect(res.headers["content-security-policy"]).not.toContain("unsafe-eval");
+  const authDomain = "demo-project.firebaseapp.com";
+
+  it("WEB-102: enforces the strict policy, reports violations and sends no second policy", async () => {
+    const res = await request(headerApp({ authDomain })).get("/");
+    expect(res.headers["content-security-policy"]).toBe(STRICT + REPORTING);
+    expect(res.headers["content-security-policy-report-only"]).toBeUndefined();
+    expect(res.headers["reporting-endpoints"]).toBe(`csp-endpoint="${CSP_REPORT_PATH}"`);
     expect(res.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
     expect(res.headers["cross-origin-opener-policy"]).toBe("unsafe-none");
   });
 
-  it("restores the exact 3.0.1 enforcing policy when allowEval is true (CSP_ALLOW_EVAL=on rollback)", async () => {
-    const res = await request(headerApp({ allowEval: true })).get("/");
-    expect(res.headers["content-security-policy"]).toBe(ENFORCING_3_0_1);
+  it("allows no inline script, no eval and no host where others can publish scripts", async () => {
+    const csp = (await request(headerApp({ authDomain })).get("/")).headers["content-security-policy"];
+    const scriptSrc = csp.split(";").find((d: string) => d.startsWith("script-src "));
+    expect(scriptSrc).toBe("script-src 'self' https://apis.google.com");
+    expect(csp).not.toMatch(/unsafe-eval|gstatic\.com\/|firebaseio|\*\.firebaseapp/);
   });
 
-  it("adds the configured auth domain to frame-src only", async () => {
-    const res = await request(headerApp({ authDomain: "demo-project.firebaseapp.com" })).get("/");
-    expect(res.headers["content-security-policy"]).toBe(
-      `${ENFORCING_3_2_0} https://demo-project.firebaseapp.com`,
-    );
-  });
-
-  it("sends a report-only policy that also drops 'unsafe-inline' and https://*.firebaseio.com from script-src", async () => {
+  it("falls back to any Firebase frame when no auth domain is configured", async () => {
     const res = await request(headerApp()).get("/");
-    const ro = res.headers["content-security-policy-report-only"];
-    expect(ro).toBeTruthy();
-    expect(ro).not.toContain("unsafe-eval");
-    expect(ro).toContain(
-      "script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com;",
-    );
-    expect(ro).toContain(`report-uri ${CSP_REPORT_PATH}`);
-    expect(ro).toContain("report-to csp-endpoint");
-    // report-only ignores upgrade-insecure-requests and warns in the console
-    expect(ro).not.toContain("upgrade-insecure-requests");
-    // style-src still keeps 'unsafe-inline' and connect-src still keeps https://*.firebaseio.com
-    expect(ro).toContain("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
-    expect(ro).toContain("https://*.firebaseio.com");
-    // every other directive must match ENFORCING_3_2_0 identically
-    const normalize = (policy: string) =>
-      policy
-        .split(";")
-        .filter((d) => !/^(upgrade-insecure-requests|report-uri|report-to)/.test(d))
-        .map((d) =>
-          d.startsWith("script-src ")
-            ? d.replace(" 'unsafe-inline'", "").replace(" https://*.firebaseio.com", "")
-            : d,
-        )
-        .join(";");
-    expect(normalize(ro)).toBe(normalize(ENFORCING_3_2_0));
-    expect(res.headers["reporting-endpoints"]).toBe(`csp-endpoint="${CSP_REPORT_PATH}"`);
+    expect(res.headers["content-security-policy"]).toContain("frame-src https://accounts.google.com https://*.firebaseapp.com");
   });
 
-  it("omits the report-only policy when disabled", async () => {
-    const res = await request(headerApp({ reportOnly: false })).get("/");
-    expect(res.headers["content-security-policy"]).toBe(ENFORCING_3_2_0);
-    expect(res.headers["content-security-policy-report-only"]).toBeUndefined();
+  it("sends no reporting directives when reports are off", async () => {
+    const res = await request(headerApp({ authDomain, reports: false })).get("/");
+    expect(res.headers["content-security-policy"]).toBe(STRICT);
     expect(res.headers["reporting-endpoints"]).toBeUndefined();
+  });
+
+  it("CSP_RELAXED=on restores the exact 3.2.0 policy and keeps the strict one as report-only", async () => {
+    const res = await request(headerApp({ authDomain, relaxed: true })).get("/");
+    expect(res.headers["content-security-policy"]).toBe(`${ENFORCING_3_2_0} https://${authDomain}`);
+    // report-only ignores upgrade-insecure-requests and warns in the console
+    expect(res.headers["content-security-policy-report-only"]).toBe(
+      STRICT.replace("upgrade-insecure-requests;", "") + REPORTING,
+    );
+  });
+
+  it("CSP_ALLOW_EVAL=on restores the exact 3.0.1 policy", async () => {
+    const res = await request(headerApp({ allowEval: true, reports: false })).get("/");
+    expect(res.headers["content-security-policy"]).toBe(ENFORCING_3_0_1);
+    expect(res.headers["content-security-policy-report-only"]).toBeUndefined();
   });
 });
 
@@ -177,11 +174,13 @@ describe("sanitizeCspReports", () => {
     expect(sanitizeCspReports(null)).toEqual([]);
     expect(sanitizeCspReports("x")).toEqual([]);
     expect(sanitizeCspReports({})).toEqual([]);
-    const many = Array.from({ length: 50 }, () => ({
+    const many = Array.from({ length: 50 }, (_, i) => ({
       type: "csp-violation",
-      body: { effectiveDirective: "script-src", blockedURL: "eval" },
+      body: { effectiveDirective: "script-src", blockedURL: "eval", lineNumber: i },
     }));
-    expect(sanitizeCspReports(many)).toHaveLength(10);
+    expect(sanitizeCspReports(many)).toHaveLength(2);
+    // Repeated entries count once
+    expect(sanitizeCspReports([many[0], many[0], many[0]])).toHaveLength(1);
   });
 });
 

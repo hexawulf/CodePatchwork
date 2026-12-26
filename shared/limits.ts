@@ -10,6 +10,7 @@ export const LIMITS = {
   collectionName: 50,
   collectionDescription: 200,
   comment: 10_000,
+  displayName: 80,
   search: 200,
   /** How many language or tag values one list request may filter by. */
   filterValues: 30,
@@ -24,3 +25,6 @@ export const QUOTAS = {
   publicSnippets: 500,
   codeBytes: 50_000_000,
 } as const;
+
+/** What a user types, and the client sends, to delete the account. */
+export const DELETE_ACCOUNT_PHRASE = "delete my account";

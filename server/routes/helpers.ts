@@ -4,7 +4,8 @@ import { LIMITS } from "@shared/limits";
 import type { Collection, Comment, Snippet, User } from "@shared/schema";
 import type { CollectionView, CommentView, SnippetView, UserView } from "@shared/types";
 import { storage, type SnippetFilters } from "../storage";
-import { isDatabaseBusy } from "../dbErrors";
+import { isDatabaseBusy, isUnstorableText } from "../dbErrors";
+import { errorInfo } from "../logFields";
 import logger from "../logger";
 
 const MAX_ID = 2147483647; // Postgres 32-bit serial
@@ -119,9 +120,32 @@ export function toCollectionView(collection: Collection): CollectionView {
   return view;
 }
 
-export function toCommentView(comment: Comment, authorName?: string | null): CommentView {
-  const { userId: _userId, ...view } = comment;
-  return { ...view, authorName: authorName?.trim() || "Anonymous" };
+// Control characters, zero-width characters and marks that change the writing direction: they can
+// make a name look like another one or reorder the text around it.
+const NAME_NOISE = new RegExp(
+  "[\\p{Cc}\\u061C\\u200B\\u200E\\u200F\\u2028\\u2029\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]",
+  "gu",
+);
+
+/** A display name as other people may see it, or null when nothing readable is left. */
+export function cleanDisplayName(name: string | null | undefined): string | null {
+  const text = (name ?? "").replace(NAME_NOISE, " ").replace(/\s+/g, " ").trim();
+  return Array.from(text).slice(0, LIMITS.displayName).join("").trim() || null;
+}
+
+export function toCommentView(
+  comment: Comment & { displayName?: string | null },
+  snippet: Pick<Snippet, "userId">,
+  viewerId?: string,
+): CommentView {
+  const { userId, displayName, ...view } = comment;
+  const isSnippetOwner = userId !== null && userId === snippet.userId;
+  return {
+    ...view,
+    authorName: cleanDisplayName(displayName) ?? "Anonymous",
+    isSnippetOwner,
+    canDelete: viewerId !== undefined && (viewerId === userId || viewerId === snippet.userId),
+  };
 }
 
 const LANGUAGE_EXT: Record<string, string> = {
@@ -164,6 +188,8 @@ export function snippetFilename(title: string, language?: string | null): string
   return ext === "Dockerfile" ? "Dockerfile" : `${slug}.${ext}`;
 }
 
+export const UNSTORABLE_TEXT_MESSAGE = "The text contains a character that cannot be stored (NUL)";
+
 /** Wrap an async route handler with consistent Zod / HttpError / 500 handling. */
 export function asyncHandler(
   label: string,
@@ -180,8 +206,10 @@ export function asyncHandler(
       if (err instanceof z.ZodError) {
         return res.status(400).json({ message: err.issues[0]?.message ?? "Invalid data", errors: err.issues });
       }
-      const message = err instanceof Error ? err.message : String(err);
-      logger.error(`${label} error:`, message);
+      if (isUnstorableText(err) && !res.headersSent) {
+        return res.status(400).json({ message: UNSTORABLE_TEXT_MESSAGE });
+      }
+      logger.error(`${label} failed`, errorInfo(err));
       if (!res.headersSent) {
         if (isDatabaseBusy(err)) {
           return res.status(503).json({ message: "The server is busy. Please try again." });
@@ -210,9 +238,13 @@ export async function requireOwnedCollection(id: number, userId: string): Promis
   return existing;
 }
 
-export async function requireOwnedComment(id: number, userId: string): Promise<Comment> {
-  const existing = await storage.getComment(id);
-  if (!existing) throw new HttpError(404, "Not found");
-  if (existing.userId !== userId) throw new HttpError(403, "Forbidden");
-  return existing;
+/** A comment and its snippet, or 404 when the user may not see the snippet. */
+export async function requireComment(id: number, user: User): Promise<{ comment: Comment; snippet: Snippet }> {
+  const comment = await storage.getComment(id);
+  const snippet = comment && (await storage.getSnippet(comment.snippetId));
+  // The author may still remove a comment from a snippet that was made private since.
+  if (!snippet || !(canViewSnippet(snippet, user) || comment.userId === user.id)) {
+    throw new HttpError(404, "Not found");
+  }
+  return { comment, snippet };
 }

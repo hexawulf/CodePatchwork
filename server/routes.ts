@@ -1,11 +1,28 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import logger from "./logger";
+import { errorInfo } from "./logFields";
 import { isValidId } from "./routes/helpers";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerSnippetRoutes } from "./routes/snippets";
 import { registerCollectionRoutes } from "./routes/collections";
 import { registerCommentRoutes } from "./routes/comments";
+
+const HEALTH_CACHE_MS = 2_000;
+
+/** Ask the database for the time, at most once per HEALTH_CACHE_MS however many clients ask. */
+function healthProbe(): () => Promise<unknown> {
+  let last: { until: number; result: Promise<unknown> } | undefined;
+  return () => {
+    if (!last || last.until <= Date.now()) {
+      const result = import("./db")
+        .then(({ pool }) => pool.query("SELECT NOW() as current_time"))
+        .then((answer) => answer.rows[0].current_time);
+      last = { until: Date.now() + HEALTH_CACHE_MS, result };
+    }
+    return last.result;
+  };
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Answers for a signed-in caller must not stay in the browser's disk cache after sign-out.
@@ -30,19 +47,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json({ message: "API test successful" });
   });
 
+  const databaseTime = healthProbe();
   app.get("/api/health", async (_req: Request, res: Response) => {
     try {
-      const { pool } = await import("./db");
-      const dbResult = await pool.query("SELECT NOW() as current_time");
+      const dbTime = await databaseTime();
       res.json({
         status: "healthy",
         timestamp: new Date().toISOString(),
         database: "connected",
-        dbTime: dbResult.rows[0].current_time,
+        dbTime,
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      logger.error("Health check failed:", message);
+      logger.error("Health check failed", errorInfo(error));
       res.status(503).json({
         status: "unhealthy",
         timestamp: new Date().toISOString(),

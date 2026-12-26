@@ -415,6 +415,8 @@ export const DEMO_COMMENTS: DemoComment[] = [
     createdAt: ago(20),
     updatedAt: ago(20),
     authorName: "Sample Reviewer",
+    isSnippetOwner: false,
+    canDelete: false,
   },
   {
     id: 2,
@@ -423,6 +425,8 @@ export const DEMO_COMMENTS: DemoComment[] = [
     createdAt: ago(5),
     updatedAt: ago(5),
     authorName: "Sample Author",
+    isSnippetOwner: true,
+    canDelete: false,
   },
   {
     id: 3,
@@ -431,5 +435,7 @@ export const DEMO_COMMENTS: DemoComment[] = [
     createdAt: ago(60),
     updatedAt: ago(60),
     authorName: "Sample Reviewer",
+    isSnippetOwner: false,
+    canDelete: false,
   },
 ];

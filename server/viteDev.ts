@@ -26,22 +26,29 @@ export async function setupVite(app: Express, server: Server) {
     throw new Error(`Could not load the Vite config from ${configPath}`);
   }
   const viteConfig = loaded.config;
-  const viteLogger = vite.createLogger();
 
   const viteServer = await vite.createServer({
     ...viteConfig,
     configFile: false,
-    customLogger: {
-      ...viteLogger,
-      error: (msg, options) => {
-        viteLogger.error(msg, options);
-        process.exit(1);
-      },
-    },
     server: {
       middlewareMode: true,
       hmr: { server },
-      allowedHosts: true as const,
+      // Vite's host check stays on (no "allowedHosts"): it answers only for localhost and IP
+      // addresses, so a page on a domain that is pointed at 127.0.0.1 cannot read from this server.
+      fs: {
+        deny: [
+          // Vite's own defaults, which this list replaces
+          ".env",
+          ".env.*",
+          "*.{crt,pem,key,p12,pfx,cer,der}",
+          ".npmrc",
+          ".yarnrc.yml",
+          "**/.git/**",
+          // Firebase Admin keys, see .env.example
+          "service-account*.json",
+          "*firebase-adminsdk*.json",
+        ],
+      },
     },
     appType: "custom",
   });

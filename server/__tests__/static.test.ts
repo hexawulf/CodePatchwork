@@ -4,10 +4,10 @@ import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const getSnippetByShareId = vi.hoisted(() => vi.fn());
+const getSharePreview = vi.hoisted(() => vi.fn());
 vi.mock("../storage", () => ({
   storage: {
-    getSnippetByShareId,
+    getSharePreview,
   },
 }));
 
@@ -53,7 +53,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  getSnippetByShareId.mockReset();
+  getSharePreview.mockReset();
 });
 
 describe("serveStatic", () => {
@@ -74,7 +74,7 @@ describe("serveStatic", () => {
     expect(asset.headers["cache-control"]).toContain("immutable");
 
     // Public shared snippet injects OG title/description and self canonical
-    getSnippetByShareId.mockResolvedValueOnce({
+    getSharePreview.mockResolvedValueOnce({
       id: 1,
       title: "Fast Sort",
       description: "Quick sort helper",
@@ -89,7 +89,7 @@ describe("serveStatic", () => {
     expect(shared.text).not.toContain("<div>Intro</div>");
 
     // Private or throwing shared lookup falls back without OG injection or canonical
-    getSnippetByShareId.mockRejectedValueOnce(new Error("db down"));
+    getSharePreview.mockRejectedValueOnce(new Error("db down"));
     const sharedErr = await request(app).get("/shared/missing");
     expect(sharedErr.status).toBe(200);
     expect(sharedErr.text).toContain("<title>CodePatchwork</title>");

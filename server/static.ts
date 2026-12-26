@@ -6,6 +6,7 @@
 import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
+import { sharePageLimiter } from "./middleware/rateLimit";
 import { storage } from "./storage";
 
 function escapeHtmlAttr(value: string): string {
@@ -141,9 +142,11 @@ export function serveStatic(app: Express) {
   );
 
   // Inject dynamic OpenGraph tags for public shared snippets so links unfurl cleanly.
-  app.get("/shared/:shareId", async (req, res) => {
+  app.get("/shared/:shareId", sharePageLimiter, async (req, res) => {
     try {
-      const snippet = await storage.getSnippetByShareId(req.params.shareId);
+      const snippet = res.locals.skipShareLookup
+        ? undefined
+        : await storage.getSharePreview(String(req.params.shareId));
       if (snippet?.isPublic) {
         const desc =
           snippet.description?.trim() ||
