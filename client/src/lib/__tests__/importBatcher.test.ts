@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_IMPORT_BATCH_BYTES,
   MAX_IMPORT_BATCH_ITEMS,
+  applyImportVisibility,
   buildImportBatches,
   parseImportPreview,
   utf8ByteLength,
@@ -278,5 +279,23 @@ describe("runBatchedImport", () => {
     expect(outcome.statusCode).toBeNull();
     expect(outcome.noResponse).toBe(true);
     expect(outcome.remaining).toHaveLength(50);
+  });
+});
+
+describe("applyImportVisibility (AUTHZ-003)", () => {
+  const { valid } = parseImportPreview(
+    JSON.stringify([
+      { title: "marked", code: "a", isPublic: true },
+      { title: "unmarked", code: "b" },
+    ]),
+  );
+
+  it("imports everything as private by default", () => {
+    expect(applyImportVisibility(valid, false).map((i) => i.isPublic)).toEqual([false, false]);
+  });
+
+  it("publishes only the marked snippets after the opt-in, and keeps the source items", () => {
+    expect(applyImportVisibility(valid, true).map((i) => i.isPublic)).toEqual([true, false]);
+    expect(valid[0].isPublic).toBe(true);
   });
 });
