@@ -18,15 +18,9 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     const csp = home.headers()["content-security-policy"];
     expect(csp).toContain("default-src 'self'");
     expect(csp).not.toContain("unsafe-eval");
-
-    // Report-only probe now tests dropping 'unsafe-inline' and firebaseio from script-src as well.
-    const reportOnly = home.headers()["content-security-policy-report-only"];
-    expect(reportOnly).toContain("default-src 'self'");
-    expect(reportOnly).not.toContain("unsafe-eval");
-    expect(reportOnly).toContain(
-      "script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com;",
-    );
-    expect(reportOnly).toContain("report-uri /api/csp-report");
+    expect(csp).toContain("script-src 'self' https://apis.google.com;");
+    expect(csp).toContain("report-uri /api/csp-report");
+    expect(home.headers()["content-security-policy-report-only"]).toBeUndefined();
     // Live runs stay read-only: only post a sample report to a loopback server.
     if (isLoopbackBaseUrl(process.env.CODEPATCHWORK_BASE_URL)) {
       const report = await request.post("/api/csp-report", {
@@ -142,6 +136,9 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
           lineNumber: event.lineNumber,
         });
       });
+      // Google's script sends telemetry in a random sample of page loads. Always be in the sample,
+      // so that the result does not depend on chance.
+      Math.random = () => 0.0001;
     });
 
     await page.goto("/", { waitUntil: "networkidle" });
@@ -150,8 +147,11 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     const popup = await popupPromise;
     await page.waitForTimeout(1500);
 
-    const violations = await page.evaluate(() => (window as CspWindow).__cspViolations);
+    const all = await page.evaluate(() => (window as CspWindow).__cspViolations);
     if (popup) await popup.close().catch(() => {});
+    // The policy blocks that telemetry on purpose (see server/middleware/csp.ts); sign-in goes on without it.
+    expect(popup).not.toBeNull();
+    const violations = all.filter((v) => !v.blockedURI.startsWith("https://apis.google.com/js/gen_204?"));
     expect(violations, JSON.stringify(violations, null, 2)).toEqual([]);
   });
 

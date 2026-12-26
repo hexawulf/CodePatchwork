@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
@@ -11,6 +11,17 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Trash2 } from "lucide-react";
 
 interface CommentSectionProps {
   snippetId: number;
@@ -19,6 +30,9 @@ interface CommentSectionProps {
 export default function CommentSection({ snippetId }: CommentSectionProps) {
   const [newComment, setNewComment] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [toDelete, setToDelete] = useState<CommentView | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const { toast } = useToast();
   const { isAuthenticated, signIn } = useAuthContext();
   const queryClient = useQueryClient();
@@ -57,6 +71,24 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
     }
   };
 
+  const handleDeleteComment = async (comment: CommentView) => {
+    setIsDeleting(true);
+    try {
+      await apiRequest("DELETE", `/api/comments/${comment.id}`);
+      toast({ title: "Comment deleted" });
+      await queryClient.invalidateQueries({ queryKey: [`/api/snippets/${snippetId}/comments`] });
+    } catch {
+      toast({
+        title: "Error",
+        description: "Failed to delete the comment. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDeleting(false);
+      setToDelete(null);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="mt-6 space-y-4">
@@ -85,7 +117,7 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
   return (
     <div className="mt-6">
       <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-base font-semibold text-foreground">
+        <h3 ref={headingRef} tabIndex={-1} className="text-base font-semibold text-foreground outline-none">
           Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
         </h3>
       </div>
@@ -129,9 +161,26 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
                   <span className="text-sm font-medium text-foreground">
                     {comment.authorName}
                   </span>
+                  {comment.isSnippetOwner && (
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
+                      Snippet owner
+                    </Badge>
+                  )}
                   <span className="text-xs text-muted-foreground">
                     {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
                   </span>
+                  {comment.canDelete && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="ml-auto h-7 w-7 text-muted-foreground hover:text-destructive"
+                      aria-label={`Delete comment by ${comment.authorName}`}
+                      onClick={() => setToDelete(comment)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
                 <p className="mt-1 text-sm text-foreground/90 whitespace-pre-wrap break-words">
                   {comment.content}
@@ -145,6 +194,33 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
           </div>
         )}
       </div>
+
+      <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && !isDeleting && setToDelete(null)}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // The button that opened the dialog is gone together with its comment.
+            event.preventDefault();
+            headingRef.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this comment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The comment by {toDelete?.authorName} is removed for everyone. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={isDeleting}
+              onClick={() => toDelete && void handleDeleteComment(toDelete)}
+            >
+              {isDeleting ? "Deleting…" : "Delete comment"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

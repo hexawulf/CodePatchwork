@@ -866,52 +866,40 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await clearUserData(request, "erin-imp");
   });
 
-  test("enforcing CSP blocks eval('1') inside the signed-in page", async ({ page, request }) => {
+  test("enforcing CSP blocks inline scripts and eval in the signed-in page", async ({ page, request }) => {
     await clearUserData(request, "alice");
+    const tracker = await attachErrorAndCspTrackers(page);
     await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
+    expect(await tracker.getCspViolations()).toEqual([]);
 
-    // Playwright's page.evaluate runs inside a CDP DevTools frame that bypasses page CSP
-    // synchronously; scheduling eval('1') in a fresh macrotask inside a document script runs
-    // under the page's real enforcing Content-Security-Policy header.
-    const evalResult = await page.evaluate(
-      () =>
-        new Promise<{ blocked: boolean; name?: string; message?: string; value?: string }>(
-          (resolve) => {
-            const w = window as Window & {
-              __resolveCspEval?: (res: {
-                blocked: boolean;
-                name?: string;
-                message?: string;
-                value?: string;
-              }) => void;
-            };
-            w.__resolveCspEval = (res) => {
-              delete w.__resolveCspEval;
-              resolve(res);
-            };
-            const script = document.createElement("script");
-            script.textContent = `
-              setTimeout(() => {
-                try {
-                  window.__resolveCspEval({ blocked: false, value: String(eval("1")) });
-                } catch (err) {
-                  window.__resolveCspEval({
-                    blocked: true,
-                    name: err && err.name ? String(err.name) : typeof err,
-                    message: err && err.message ? String(err.message) : String(err),
-                  });
-                }
-              }, 0);
-            `;
-            document.head.appendChild(script);
-            script.remove();
-          },
-        ),
-    );
-    expect(evalResult.blocked, JSON.stringify(evalResult)).toBe(true);
-    expect(evalResult.name).toBe("EvalError");
-    expect(evalResult.message).toContain("Content Security Policy");
+    const result = await page.evaluate(async () => {
+      const w = window as Window & { __inlineRan?: boolean };
+      const script = document.createElement("script");
+      script.textContent = "window.__inlineRan = true";
+      document.head.appendChild(script);
+      const foreign = document.createElement("script");
+      foreign.src = "https://attacker-project.firebaseapp.com/x.js";
+      const foreignBlocked = new Promise<boolean>((resolve) => {
+        foreign.onerror = () => resolve(true);
+        foreign.onload = () => resolve(false);
+      });
+      document.head.appendChild(foreign);
+      // DevTools evaluation itself is exempt from the policy; a later task is not.
+      const evalError = await new Promise<string>((resolve) =>
+        setTimeout(() => {
+          try {
+            resolve(`ran: ${String(eval("1"))}`);
+          } catch (err) {
+            resolve((err as Error).name);
+          }
+        }, 0),
+      );
+      return { inlineRan: w.__inlineRan === true, evalError, foreignBlocked: await foreignBlocked };
+    });
+    expect(result).toEqual({ inlineRan: false, evalError: "EvalError", foreignBlocked: true });
+    const blocked = (await tracker.getCspViolations()).map((v) => v.blockedURI);
+    expect(blocked).toEqual(expect.arrayContaining(["inline", "eval", "https://attacker-project.firebaseapp.com/x.js"]));
   });
 
   test("sign out returns to public view and clears session", async ({ page, request }) => {
@@ -2452,5 +2440,156 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await drawer.getByRole("button", { name: "Close" }).first().click();
     await expect(drawer).toHaveCount(0);
     await expect.poll(focus).toBe("H1");
+  });
+
+  test("Audit: when the account cannot be loaded the page says so and offers Try again and Sign out", async ({
+    page,
+    request,
+  }) => {
+    await clearUserData(request, "alice");
+    let status = 500;
+    let calls = 0;
+    await page.route("**/api/auth/user", async (route) => {
+      calls++;
+      if (status === 0) return route.continue();
+      await route.fulfill({ status, contentType: "application/json", body: '{"message":"x"}' });
+    });
+
+    await page.goto("/?e2eAuth=alice");
+    const heading = page.getByRole("heading", { level: 1, name: "We could not load your account" });
+    await expect(heading).toBeVisible({ timeout: 10_000 });
+    expect(calls).toBe(3); // the first try and two more
+    await expect(page.getByRole("alert")).toContainText("still signed in on this device");
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toHaveCount(0);
+    // Measure settled colors, not those of a running transition.
+    await page.addStyleTag({ content: "*, *::before, *::after { animation: none !important; transition: none !important; }" });
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((t) => document.documentElement.classList.toggle("dark", t === "dark"), theme);
+      expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations).toEqual([]);
+    }
+
+    // A refusal is not repeated
+    status = 403;
+    calls = 0;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("alert")).toContainText("not verified");
+    expect(calls).toBe(1);
+
+    status = 0;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
+
+    status = 401;
+    await page.reload();
+    await expect(heading).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+    status = 0;
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+  });
+
+  test("Audit: /login opens the sign-in window once and then leaves it to the user", async ({ page }) => {
+    let calls = 0;
+    await page.addInitScript(() => window.sessionStorage.setItem("e2eSignInFails", "auth/popup-blocked"));
+    await page.route("**/api/auth/user", (route) => {
+      calls++;
+      return route.continue();
+    });
+    await page.goto("/login");
+    const button = page.getByRole("button", { name: "Sign in with Google" });
+    await expect(button).toBeVisible();
+    await expect(page.getByText("Your browser blocked the sign-in window").first()).toBeVisible();
+    await page.waitForTimeout(1_000);
+    const attempts = () => page.evaluate(() => Number(window.sessionStorage.getItem("e2eSignInAttempts")));
+    expect(await attempts()).toBe(1);
+    expect(calls).toBe(0);
+    await button.click();
+    await expect(button).toBeVisible();
+    expect(await attempts()).toBe(2);
+    await page.evaluate(() => window.sessionStorage.removeItem("e2eSignInFails"));
+    await button.click();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
+  });
+
+  test("Audit: the snippet owner sees who the owner is in the comments and can delete a comment of somebody else", async ({
+    browser,
+    page,
+    request,
+  }) => {
+    const alice = { Authorization: `Bearer ${await clearUserData(request, "alice")}` };
+    const bob = { Authorization: `Bearer ${await clearUserData(request, "bob")}` };
+    const created = await request.post("/api/snippets", {
+      headers: alice,
+      data: { title: "Commented", code: "x = 1", language: "python", isPublic: true },
+    });
+    const { id } = (await created.json()) as SnippetDto;
+    await request.post(`/api/snippets/${id}/comments`, { headers: bob, data: { content: "buy my things" } });
+    await request.post(`/api/snippets/${id}/comments`, { headers: alice, data: { content: "thanks all" } });
+    const { shareId } = (await (await request.post(`/api/snippets/${id}/share`, { headers: alice })).json()) as { shareId: string };
+
+    // Bob: his own comment only
+    const other = await browser.newPage();
+    await other.goto(`/shared/${shareId}?e2eAuth=bob`);
+    await expect(other.getByText("thanks all")).toBeVisible();
+    await expect(other.getByText("Snippet owner")).toHaveCount(1);
+    await expect(other.getByRole("button", { name: /^Delete comment by/ })).toHaveCount(1);
+    await expect(other.getByRole("button", { name: "Delete comment by Bob" })).toBeVisible();
+    await other.close();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/shared/${shareId}?e2eAuth=alice`);
+    await expect(page.getByRole("button", { name: /^Delete comment by/ })).toHaveCount(2);
+    const box = (await page.getByRole("button", { name: "Delete comment by Bob" }).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Delete comment by Bob" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("The comment by Bob");
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([]);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("buy my things")).toBeVisible();
+    await page.getByRole("button", { name: "Delete comment by Bob" }).click();
+    await dialog.getByRole("button", { name: "Delete comment" }).click();
+    await expect(page.getByText("buy my things")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Comments (1)" })).toBeFocused();
+    await clearUserData(request, "alice");
+  });
+
+  test("Audit: deleting the account needs the phrase, removes all data and signs out", async ({ page, request }) => {
+    const uid = "quitter";
+    const headers = { Authorization: `Bearer ${await clearUserData(request, uid)}` };
+    const created = await request.post("/api/snippets", {
+      headers,
+      data: { title: "Will be gone", code: "x", language: "go", isPublic: true },
+    });
+    const { id } = (await created.json()) as SnippetDto;
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/settings?e2eAuth=${uid}`);
+    await page.getByRole("tab", { name: "Account" }).click();
+    await page.getByRole("button", { name: "Delete account…" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const confirm = dialog.getByRole("button", { name: "Delete my account" });
+    await expect(confirm).toBeDisabled();
+    const box = (await dialog.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([]);
+
+    // Closing the Google window deletes nothing
+    await dialog.getByRole("textbox").fill("delete my account");
+    await page.evaluate(() => window.sessionStorage.setItem("e2ePopupClosed", "1"));
+    await confirm.click();
+    await expect(dialog.getByRole("alert")).toContainText("Nothing was deleted");
+    expect((await request.get(`/api/public/snippets/${id}`)).status()).toBe(200);
+
+    await page.evaluate(() => window.sessionStorage.removeItem("e2ePopupClosed"));
+    await confirm.click();
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+    await expect(page.getByText("Account deleted").first()).toBeVisible();
+    expect((await request.get(`/api/public/snippets/${id}`)).status()).toBe(404);
+    expect((await request.get("/api/auth/me", { headers })).status()).toBe(404);
   });
 });

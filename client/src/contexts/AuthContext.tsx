@@ -1,9 +1,12 @@
 import { createContext, type ReactNode, useContext } from "react";
-import { useAuth, type AppUser } from "@/lib/useAuth";
+import { useAuth, type AppUser, type SessionProblem } from "@/lib/useAuth";
 
 interface AuthContextType {
   user: AppUser | null;
   loading: boolean;
+  /** Set while Firebase is signed in but the account could not be loaded. */
+  problem: SessionProblem | null;
+  retry: () => Promise<void>;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   isAuthenticated: boolean;

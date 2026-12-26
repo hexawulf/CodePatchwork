@@ -7,6 +7,7 @@ import { PreferencesProvider } from "@/contexts/PreferencesContext";
 import { SnippetProvider } from "@/contexts/SnippetContext";
 import { CollectionProvider } from "@/contexts/CollectionContext";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
 
 const NotFound = lazy(() => import("@/pages/not-found"));
 const Home = lazy(() => import("@/pages/Home"));
@@ -18,6 +19,7 @@ const Tags = lazy(() => import("@/pages/Tags"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const SharedSnippet = lazy(() => import("@/pages/SharedSnippet"));
 const DemoApp = lazy(() => import("@/demo/DemoApp"));
+const SessionProblemPage = lazy(() => import("@/pages/SessionProblem"));
 
 const PageLoader = () => (
   <div className="h-screen flex items-center justify-center bg-background">
@@ -63,33 +65,34 @@ function PublicRouter() {
   );
 }
 
-const SignInTriggerPage: React.FC = () => {
-  const { signIn, user, loading } = useAuthContext();
+// Kept outside the component: the page is unmounted while a sign-in runs.
+let signInStarted = false;
 
+const SignInTriggerPage: React.FC = () => {
+  const { signIn, user } = useAuthContext();
+
+  // Open the sign-in window once. After a failed or closed one the user decides.
   useEffect(() => {
-    if (!user && !loading) {
-      signIn();
+    if (!user && !signInStarted) {
+      signInStarted = true;
+      void signIn();
     }
-  }, [signIn, user, loading]);
+  }, [signIn, user]);
 
   if (user) {
     return <Redirect to="/" />;
   }
 
   return (
-    <div className="h-screen flex flex-col items-center justify-center bg-background">
-      <div className="mb-4 text-sm text-muted-foreground">
-        {loading ? "Loading authentication..." : "Redirecting to sign-in..."}
-      </div>
-      {loading && (
-        <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" />
-      )}
-    </div>
+    <main className="h-screen flex flex-col items-center justify-center gap-4 bg-background px-4 text-center">
+      <h1 className="text-lg font-semibold text-foreground">Sign in to CodePatchwork</h1>
+      <Button onClick={() => void signIn()}>Sign in with Google</Button>
+    </main>
   );
 };
 
 export default function App() {
-  const { user, loading } = useAuthContext();
+  const { user, loading, problem } = useAuthContext();
   const [location] = useLocation();
 
   // The signed-out demo workspace has its own providers, cache and in-browser API. It is checked
@@ -104,6 +107,17 @@ export default function App() {
 
   if (loading) {
     return <PageLoader />;
+  }
+
+  if (problem) {
+    return (
+      <ThemeProvider>
+        <Suspense fallback={<PageLoader />}>
+          <SessionProblemPage />
+        </Suspense>
+        <Toaster />
+      </ThemeProvider>
+    );
   }
 
   const sessionKey = user?.id ?? "anonymous";
