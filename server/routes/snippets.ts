@@ -274,23 +274,31 @@ export function registerSnippetRoutes(app: Express): void {
 
   app.get(
     "/api/public/snippets",
+    optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets", "Failed to get public snippets", async (req, res) => {
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
       const filters = buildSnippetFilters(req.query, { isPublic: true });
       delete filters.favorites;
       const snippets = await storage.getSnippets(filters);
-      res.json(snippets.map((s) => toSnippetView(s)));
+      res.json(snippets.map((s) => toSnippetView(s, req.user?.id)));
     }),
   );
 
   app.get(
     "/api/public/snippets/:id",
+    optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets/:id", "Failed to get public snippet", async (req, res) => {
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
       const id = parseId(req.params.id);
       const snippet = await storage.getSnippet(id);
       if (!snippet || !snippet.isPublic) {
         throw new HttpError(404, "Snippet not found or not public");
       }
-      res.json(toSnippetView(snippet));
+      res.json(toSnippetView(snippet, req.user?.id));
     }),
   );
 
@@ -300,7 +308,15 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/meta",
     optionalAuthMiddleware,
     asyncHandler("GET /api/meta", "Failed to fetch library metadata", async (req, res) => {
-      const meta = await storage.getMeta(req.user?.id);
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
+      const rawVisibility = req.query.visibility;
+      const visibility =
+        req.user && (rawVisibility === "private" || rawVisibility === "public")
+          ? rawVisibility
+          : undefined;
+      const meta = await storage.getMeta(req.user?.id, visibility);
       res.json(meta);
     }),
   );
