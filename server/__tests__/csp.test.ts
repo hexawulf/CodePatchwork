@@ -59,7 +59,7 @@ describe("CSP headers", () => {
     expect(res.headers["content-security-policy-report-only"]).toBeUndefined();
     expect(res.headers["reporting-endpoints"]).toBe(`csp-endpoint="${CSP_REPORT_PATH}"`);
     expect(res.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
-    expect(res.headers["cross-origin-opener-policy"]).toBe("unsafe-none");
+    expect(res.headers["cross-origin-opener-policy"]).toBe("same-origin-allow-popups");
   });
 
   it("allows no inline script, no eval and no host where others can publish scripts", async () => {
@@ -83,6 +83,7 @@ describe("CSP headers", () => {
   it("CSP_RELAXED=on restores the exact 3.2.0 policy and keeps the strict one as report-only", async () => {
     const res = await request(headerApp({ authDomain, relaxed: true })).get("/");
     expect(res.headers["content-security-policy"]).toBe(`${ENFORCING_3_2_0} https://${authDomain}`);
+    expect(res.headers["cross-origin-opener-policy"]).toBe("unsafe-none");
     // report-only ignores upgrade-insecure-requests and warns in the console
     expect(res.headers["content-security-policy-report-only"]).toBe(
       STRICT.replace("upgrade-insecure-requests;", "") + REPORTING,

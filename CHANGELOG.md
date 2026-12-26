@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - Disabled, deleted and signed-out-everywhere Firebase accounts lose access within a minute instead of an hour.
 - The Content Security Policy no longer allows inline scripts, `www.gstatic.com`, `*.firebaseio.com` or `*.firebaseapp.com`. `CSP_RELAXED=on` restores the old policy without a rebuild.
+- A page that opens CodePatchwork in a new tab can no longer send that tab to another address (`Cross-Origin-Opener-Policy: same-origin-allow-popups`).
 - If the account cannot be loaded, the page says so and offers **Try again** and **Sign out**. It used to look signed out while the sign-in was still active.
 - Page loads no longer use up the sign-in limit, so people behind one address cannot lock each other out. Only failed sign-ins count (200 per 15 minutes).
 - Database and Firebase faults during sign-in are answered with 503 instead of 401. `/login` opens the Google window once instead of in a loop.

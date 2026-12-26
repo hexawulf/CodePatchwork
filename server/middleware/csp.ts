@@ -105,7 +105,8 @@ export function installSecurityHeaders(app: Express, options: SecurityHeaderOpti
   app.use(
     helmet({
       referrerPolicy: { policy: "strict-origin-when-cross-origin" },
-      crossOriginOpenerPolicy: { policy: "unsafe-none" },
+      // A page that opens the app loses control of the tab; the app keeps the link to the Google popup.
+      crossOriginOpenerPolicy: { policy: relaxed ? "unsafe-none" : "same-origin-allow-popups" },
       crossOriginEmbedderPolicy: false,
       contentSecurityPolicy: {
         directives: relaxed

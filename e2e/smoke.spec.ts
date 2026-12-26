@@ -124,6 +124,23 @@ test.describe("CodePatchwork 2.0 E2E smoke", () => {
     expect(serverErrors).toEqual([]);
   });
 
+  test("a page that opens the app cannot control its tab", async ({ page, context, baseURL }) => {
+    await page.route("https://opener.example/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>opener</title>" }),
+    );
+    await page.goto("https://opener.example/");
+    const opened = context.waitForEvent("page");
+    await page.evaluate((url) => {
+      (window as Window & { __tab?: Window | null }).__tab = window.open(url);
+    }, baseURL!);
+    const app = await opened;
+    await app.waitForLoadState();
+    await expect(app.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+    expect(await app.evaluate(() => window.opener === null)).toBe(true);
+    // For the opener the tab counts as closed.
+    expect(await page.evaluate(() => (window as Window & { __tab?: Window | null }).__tab?.closed)).toBe(true);
+  });
+
   test("Google sign-in click triggers no CSP violations on the main page", async ({ page }) => {
     await page.addInitScript(() => {
       const cspWindow = window as CspWindow;

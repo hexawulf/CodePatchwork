@@ -93,7 +93,7 @@ pm2 reload codepatchwork --update-env
 
 ### Rollback Environment Switches
 
-- `CSP_RELAXED=on` — enforces the `Content-Security-Policy` of 3.3.1 again (inline scripts and the wider Firebase hosts) and sends the current one as report-only. Use it if a Google sign-in fails with a CSP error.
+- `CSP_RELAXED=on` — enforces the `Content-Security-Policy` of 3.3.1 again (inline scripts and the wider Firebase hosts) and its `Cross-Origin-Opener-Policy`, and sends the current one as report-only. Use it if a Google sign-in fails with a CSP error.
 - `CSP_ALLOW_EVAL=on` — like `CSP_RELAXED`, plus `'unsafe-eval'`.
   A blocked `apis.google.com/js/gen_204` is Google telemetry and harmless; every policy so far has blocked it.
 - `CSP_REPORTS=off` — stops asking browsers to report violations (`CSP_REPORT_ONLY=off` still works).
