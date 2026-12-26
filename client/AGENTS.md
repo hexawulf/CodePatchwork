@@ -35,11 +35,11 @@ npm run check
 client/src/
 ├── components/       # UI components
 │   ├── ui/          # Shadcn UI primitives (Button, Dialog, etc.)
-│   ├── *Dialog.tsx  # Modal/dialog components
+│   ├── *Dialog.tsx  # Modal/dialog components (incl. PublishConfirmDialog)
 │   ├── *Card.tsx    # Card-based display components
-│   └── *.tsx        # Feature components
-├── pages/           # Route pages (Home, PublicHome, Collections, CollectionDetail, Tags, Settings, SharedSnippet)
-├── hooks/           # Custom React hooks (useSnippets, use-copy-to-clipboard, use-toast)
+│   └── *.tsx        # Feature components (VisibilityTabs, PublicGalleryView, Sidebar, Layout, ...)
+├── pages/           # Route pages (Home, Explore, PublicHome, Collections, CollectionDetail, Tags, Settings, SharedSnippet)
+├── hooks/           # Custom React hooks (useSnippets, useLibraryView, use-copy-to-clipboard, use-toast)
 ├── contexts/        # React Context providers (AuthContext, ThemeContext, etc.)
 ├── lib/             # Utilities and configuration
 │   ├── firebase.ts  # Firebase client SDK

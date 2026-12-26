@@ -13,6 +13,9 @@ import {
   Palette,
   Info,
   FileCode2,
+  Lock,
+  Globe,
+  Compass,
 } from "lucide-react";
 import type { CollectionWithCountView } from "@shared/types";
 import type { SnippetView as Snippet } from "@shared/types";
@@ -20,6 +23,7 @@ import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { usePreferences, type CodeTheme } from "@/contexts/PreferencesContext";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { libraryHref } from "@/hooks/useLibraryView";
 import { getLanguageColor } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
@@ -106,6 +110,39 @@ export default function CommandPalette() {
               },
             },
             {
+              id: "act-private",
+              group: "Actions" as const,
+              label: "Go to Private",
+              sublabel: "Your private snippets",
+              icon: Lock,
+              onSelect: () => {
+                close();
+                navigate(libraryHref("private"));
+              },
+            },
+            {
+              id: "act-public",
+              group: "Actions" as const,
+              label: "Go to Public",
+              sublabel: "Your published snippets",
+              icon: Globe,
+              onSelect: () => {
+                close();
+                navigate(libraryHref("public"));
+              },
+            },
+            {
+              id: "act-explore",
+              group: "Actions" as const,
+              label: "Public gallery",
+              sublabel: "Snippets published by everyone",
+              icon: Compass,
+              onSelect: () => {
+                close();
+                navigate("/explore");
+              },
+            },
+            {
               id: "act-collections",
               group: "Actions" as const,
               label: "Go to Collections",
@@ -149,11 +186,17 @@ export default function CommandPalette() {
       },
     ];
 
-    const snippetItems: CommandItem[] = snippets.slice(0, 50).map((s) => ({
+    const snippetItems: CommandItem[] = snippets.map((s) => ({
       id: `snip-${s.id}`,
       group: "Snippets",
       label: s.title,
-      sublabel: [s.language, ...(s.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · "),
+      sublabel: [
+        s.isPublic ? "Public" : "Private",
+        s.language,
+        ...(s.tags ?? []).map((t) => `#${t}`),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       colorDot: getLanguageColor(s.language),
       icon: FileCode2,
       onSelect: () => {
@@ -257,7 +300,7 @@ export default function CommandPalette() {
               placeholder="Jump to snippet, collection, or command..."
               className="h-12 w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
-            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
               ESC
             </kbd>
           </div>

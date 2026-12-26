@@ -275,7 +275,7 @@ export interface IStorage {
 
   getLanguages(userId?: string): Promise<string[]>;
   getTags(userId?: string): Promise<string[]>;
-  getMeta(userId?: string): Promise<LibraryMeta>;
+  getMeta(userId?: string, visibility?: "private" | "public"): Promise<LibraryMeta>;
 
   getCollections(userId?: string): Promise<CollectionWithCount[]>;
   getCollection(id: number): Promise<Collection | undefined>;

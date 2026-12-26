@@ -97,6 +97,34 @@ describe("demo API reads", () => {
     expect(meta.languages.reduce((n, l) => n + l.count, 0)).toBe(snippets.length);
   });
 
+  it("WP6: scopes /api/meta facets by visibility while keeping full counts and serves 3 community snippets only in /api/public/snippets", async () => {
+    const allMeta = (await demoRequest("GET", "/api/meta")) as {
+      languages: { name: string; count: number }[];
+      tags: { name: string; count: number }[];
+      counts: { total: number; favorites: number; public: number; collections: number };
+    };
+    const privMeta = (await demoRequest("GET", "/api/meta?visibility=private")) as typeof allMeta;
+    const pubMeta = (await demoRequest("GET", "/api/meta?visibility=public")) as typeof allMeta;
+
+    expect(privMeta.counts).toEqual(allMeta.counts);
+    expect(pubMeta.counts).toEqual(allMeta.counts);
+    expect(privMeta.languages.reduce((n, l) => n + l.count, 0)).toBe(
+      allMeta.counts.total - allMeta.counts.public,
+    );
+    expect(pubMeta.languages.reduce((n, l) => n + l.count, 0)).toBe(allMeta.counts.public);
+
+    const mine = await list();
+    const mineIds = new Set(mine.map((s) => s.id));
+    const gallery = (await demoRequest("GET", "/api/public/snippets")) as Snip[];
+    const othersOnly = gallery.filter((s) => !mineIds.has(s.id));
+    expect(othersOnly).toHaveLength(3);
+    for (const s of othersOnly) {
+      expect(s.isPublic).toBe(true);
+      expect(s.isOwner).toBe(false);
+      expect(s.shareId).toBeNull();
+    }
+  });
+
   it("serves collections with counts, their snippets, and snippet membership", async () => {
     const collections = (await demoRequest("GET", "/api/collections")) as { id: number; snippetCount: number }[];
     expect(collections.length).toBe(DEMO_COLLECTIONS.length);

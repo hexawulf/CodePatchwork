@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Signed-in **Public gallery** at `/explore` (and `/demo/explore`, redirecting to `/` when signed out) sharing the gallery filter bar and grid with the signed-out home page, with a **Yours** badge on owned cards, **Save a copy** (creating a private copy with the same title and a **View** toast action) for others' cards, a **Hide mine** switch, and automatic filter clearing when switching between Your Snippets and the gallery.
+- Three synthetic community snippets in `/demo/explore` (appearing only in the gallery, zero network calls) and scoped `/api/meta?visibility=private|public` support in `demoApi.ts`.
+- Command palette (`⌘K` / `Ctrl+K`) now filters across the entire snippet list before limiting results, labels each snippet as Private or Public, and adds **Go to Private**, **Go to Public**, and **Public gallery** actions.
 
 ### Security
 - Clear the TanStack Query cache, abort in-flight queries, dismiss active toasts, and remount user-scoped providers whenever the signed-in account changes (sign-out, sign-in, or cross-tab account switch), preventing a previous user's cached or late-arriving private snippets from appearing in the next session while preserving open editor drafts across same-user token refreshes.
