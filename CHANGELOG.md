@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.3.1] — 2026-12-26
+
 ### Security
 - Editing a snippet sends its visibility only when you change it in the editor, so an edit on an out-of-date page can no longer publish a snippet that was made private elsewhere. Publishing from the editor now asks for confirmation.
 - `POST /api/snippets/:id/publish` requires `isPublic` in the body. A request without it is refused instead of toggling the visibility.
