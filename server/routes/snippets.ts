@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { z } from "zod";
-import { insertSnippetSchema } from "@shared/schema";
+import { LIMITS } from "@shared/limits";
 import { storage } from "../storage";
 import logger from "../logger";
 import { authMiddleware, optionalAuthMiddleware } from "../middleware/auth";
@@ -15,30 +15,17 @@ import {
   snippetFilename,
   toSnippetView,
 } from "./helpers";
-
-const tagsInputSchema = z
-  .union([z.array(z.string()), z.string(), z.null(), z.undefined()])
-  .transform((val) => {
-    if (Array.isArray(val)) return val;
-    if (typeof val === "string" && val.length > 0) return [val];
-    return null;
-  });
+import { PUBLIC_LIST_BOUNDS, codeBytes, quotaProblem, requireQuota } from "./quota";
+import { createSnippetSchema, updateSnippetSchema } from "./validation";
 
 const MAX_IMPORT_ITEMS = 100;
 
-const createSnippetSchema = z.object({
-  title: z.string().trim().min(1, "Title is required"),
-  code: z.string().min(1, "Code is required"),
-  language: z.string().trim().min(1).optional().default("text"),
-  description: z.string().nullable().optional(),
-  tags: tagsInputSchema.optional().default(null),
-  isFavorite: z.boolean().optional().default(false),
-  isPublic: z.boolean().optional().default(false),
-});
+const setVisibilitySchema = z.object({ isPublic: z.boolean({ error: "isPublic must be true or false" }) });
 
-const updateSnippetSchema = insertSnippetSchema.omit({ userId: true });
-
-const setVisibilitySchema = z.object({ isPublic: z.boolean().optional() });
+/** Title echoed back for an item that was not imported. */
+function failedTitle(title: unknown): string {
+  return typeof title === "string" && title.trim() ? title.trim().slice(0, LIMITS.title) : "untitled";
+}
 
 function bumpViewCount(id: number): void {
   storage.incrementSnippetViewCount(id).catch((err: unknown) => {
@@ -97,36 +84,53 @@ export function registerSnippetRoutes(app: Express): void {
 
       const success: { id: number; title: string }[] = [];
       const failed: { index: number; title: string; reason: string }[] = [];
+      const usage = await storage.getSnippetUsage(userId);
 
       for (let i = 0; i < snippets.length; i++) {
         const s = snippets[i];
         if (!s || typeof s.title !== "string" || !s.title.trim() || typeof s.code !== "string" || !s.code) {
           failed.push({
             index: i,
-            title: typeof s?.title === "string" && s.title ? s.title : "untitled",
+            title: failedTitle(s?.title),
             reason: "Missing required fields",
           });
           continue;
         }
+        // Wrong types in optional fields fall back to a default; values over a limit are refused.
+        const parsed = createSnippetSchema.safeParse({
+          title: s.title,
+          code: s.code,
+          language: typeof s.language === "string" && s.language.trim() ? s.language : "text",
+          description: typeof s.description === "string" ? s.description : null,
+          tags: Array.isArray(s.tags) ? s.tags.filter((t: unknown) => typeof t === "string") : null,
+          isFavorite: s.isFavorite === true,
+          isPublic: s.isPublic === true,
+        });
+        if (!parsed.success) {
+          failed.push({ index: i, title: failedTitle(s.title), reason: parsed.error.issues[0].message });
+          continue;
+        }
+        const change = {
+          snippets: 1,
+          publicSnippets: parsed.data.isPublic ? 1 : 0,
+          codeBytes: codeBytes(parsed.data.code),
+        };
+        const problem = quotaProblem(usage, change);
+        if (problem) {
+          failed.push({ index: i, title: failedTitle(s.title), reason: problem });
+          continue;
+        }
         try {
-          const created = await storage.createSnippet({
-            title: s.title,
-            code: s.code,
-            language: typeof s.language === "string" && s.language ? s.language : "text",
-            description: typeof s.description === "string" && s.description ? s.description : null,
-            tags: Array.isArray(s.tags)
-              ? s.tags.filter((t: unknown): t is string => typeof t === "string")
-              : null,
-            userId,
-            isFavorite: s.isFavorite === true,
-            isPublic: s.isPublic === true,
-          });
+          const created = await storage.createSnippet({ ...parsed.data, userId });
+          usage.snippets += change.snippets;
+          usage.publicSnippets += change.publicSnippets;
+          usage.codeBytes += change.codeBytes;
           success.push({ id: created.id, title: created.title });
         } catch (err: unknown) {
           logger.error("POST /api/snippets/import item error:", err instanceof Error ? err.message : String(err));
           failed.push({
             index: i,
-            title: s.title,
+            title: failedTitle(s.title),
             reason: "Failed to save snippet",
           });
         }
@@ -171,20 +175,13 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/snippets",
     authMiddleware,
     asyncHandler("POST /api/snippets", "Failed to create snippet", async (req, res) => {
-      const parsed = createSnippetSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ message: "Title and code are required", errors: parsed.error.issues });
-      }
-      const snippet = await storage.createSnippet({
-        title: parsed.data.title,
-        code: parsed.data.code,
-        language: parsed.data.language,
-        description: parsed.data.description || null,
-        tags: parsed.data.tags,
-        userId: req.user!.id,
-        isFavorite: parsed.data.isFavorite,
-        isPublic: parsed.data.isPublic,
+      const dto = createSnippetSchema.parse(req.body ?? {});
+      await requireQuota(req.user!.id, {
+        snippets: 1,
+        publicSnippets: dto.isPublic ? 1 : 0,
+        codeBytes: codeBytes(dto.code),
       });
+      const snippet = await storage.createSnippet({ ...dto, userId: req.user!.id });
       res.status(201).json(toSnippetView(snippet, req.user!.id));
     }),
   );
@@ -194,8 +191,12 @@ export function registerSnippetRoutes(app: Express): void {
     authMiddleware,
     asyncHandler("PUT /api/snippets/:id", "Failed to update snippet", async (req, res) => {
       const id = parseId(req.params.id);
-      await requireOwnedSnippet(id, req.user!.id, "Not found");
-      const dto = updateSnippetSchema.parse(req.body);
+      const existing = await requireOwnedSnippet(id, req.user!.id, "Not found");
+      const dto = updateSnippetSchema.parse(req.body ?? {});
+      await requireQuota(req.user!.id, {
+        publicSnippets: dto.isPublic && !existing.isPublic ? 1 : 0,
+        codeBytes: codeBytes(dto.code) - codeBytes(existing.code),
+      });
       const updated = await storage.updateSnippet(id, dto);
       res.json(toSnippetView(updated, req.user!.id));
     }),
@@ -241,10 +242,11 @@ export function registerSnippetRoutes(app: Express): void {
     authMiddleware,
     asyncHandler("POST /api/snippets/:id/publish", "Failed to publish snippet", async (req, res) => {
       const id = parseId(req.params.id);
-      await requireOwnedSnippet(id, req.user!.id, "Not found");
-      // With isPublic the request is idempotent; without a body it toggles, as before.
+      const existing = await requireOwnedSnippet(id, req.user!.id, "Not found");
+      // The wanted state is required: a toggle on an out-of-date page could publish by accident.
       const { isPublic } = setVisibilitySchema.parse(req.body ?? {});
-      const updated = await storage.toggleSnippetPublic(id, isPublic);
+      await requireQuota(req.user!.id, { publicSnippets: isPublic && !existing.isPublic ? 1 : 0 });
+      const updated = await storage.setSnippetPublic(id, isPublic);
       res.json(toSnippetView(updated, req.user!.id));
     }),
   );
@@ -280,10 +282,7 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/public/snippets",
     optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets", "Failed to get public snippets", async (req, res) => {
-      if (req.headers.authorization) {
-        res.setHeader("Cache-Control", "private, no-cache");
-      }
-      const filters = buildSnippetFilters(req.query, { isPublic: true });
+      const filters = buildSnippetFilters(req.query, { isPublic: true, ...PUBLIC_LIST_BOUNDS });
       delete filters.favorites;
       const snippets = await storage.getSnippets(filters);
       res.json(snippets.map((s) => toSnippetView(s, req.user?.id)));
@@ -294,9 +293,6 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/public/snippets/:id",
     optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets/:id", "Failed to get public snippet", async (req, res) => {
-      if (req.headers.authorization) {
-        res.setHeader("Cache-Control", "private, no-cache");
-      }
       const id = parseId(req.params.id);
       const snippet = await storage.getSnippet(id);
       if (!snippet || !snippet.isPublic) {
@@ -312,9 +308,6 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/meta",
     optionalAuthMiddleware,
     asyncHandler("GET /api/meta", "Failed to fetch library metadata", async (req, res) => {
-      if (req.headers.authorization) {
-        res.setHeader("Cache-Control", "private, no-cache");
-      }
       const rawVisibility = req.query.visibility;
       const visibility =
         req.user && (rawVisibility === "private" || rawVisibility === "public")

@@ -8,6 +8,13 @@ import { registerCollectionRoutes } from "./routes/collections";
 import { registerCommentRoutes } from "./routes/comments";
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Answers for a signed-in caller must not stay in the browser's disk cache after sign-out.
+  app.use("/api", (req, res, next) => {
+    res.vary("Authorization");
+    if (req.headers.authorization) res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+
   // Malformed numeric ids are a client error, not a server error.
   for (const name of ["id", "snippetId", "collectionId"]) {
     app.param(name, (_req, res, next, value) => {

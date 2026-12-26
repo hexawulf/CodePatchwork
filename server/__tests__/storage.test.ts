@@ -86,6 +86,9 @@ describe("snippet writes keep isPublic (CP-05)", () => {
     expect(calls.set[0].isPublic).toBe(true);
     await storage.updateSnippet(1, base);
     expect(calls.set[1].isPublic).toBeUndefined();
+    await storage.updateSnippet(1, { ...base, isPublic: null, isFavorite: null });
+    expect(calls.set[2].isPublic).toBeUndefined();
+    expect(calls.set[2].isFavorite).toBeUndefined();
   });
 });
 

@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { insertCollectionItemSchema, insertCollectionSchema } from "@shared/schema";
+import { insertCollectionItemSchema } from "@shared/schema";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import {
@@ -11,8 +11,7 @@ import {
   toCollectionView,
   toSnippetView,
 } from "./helpers";
-
-const updateCollectionSchema = insertCollectionSchema.omit({ userId: true });
+import { collectionSchema } from "./validation";
 
 export function registerCollectionRoutes(app: Express): void {
   app.get(
@@ -51,11 +50,8 @@ export function registerCollectionRoutes(app: Express): void {
     "/api/collections",
     authMiddleware,
     asyncHandler("POST /api/collections", "Failed to create collection", async (req, res) => {
-      const dto = insertCollectionSchema.parse({
-        ...req.body,
-        userId: req.user!.id,
-      });
-      const created = await storage.createCollection(dto);
+      const dto = collectionSchema.parse(req.body ?? {});
+      const created = await storage.createCollection({ ...dto, userId: req.user!.id });
       res.status(201).json(toCollectionView(created));
     }),
   );
@@ -66,7 +62,7 @@ export function registerCollectionRoutes(app: Express): void {
     asyncHandler("PUT /api/collections/:id", "Failed to update collection", async (req, res) => {
       const id = parseId(req.params.id);
       await requireOwnedCollection(id, req.user!.id);
-      const dto = updateCollectionSchema.parse(req.body);
+      const dto = collectionSchema.parse(req.body ?? {});
       const updated = await storage.updateCollection(id, dto);
       res.json(toCollectionView(updated));
     }),

@@ -206,6 +206,9 @@ export const authMiddleware: RequestHandler = async (req, res, next) => {
     }
     const idToken = authHeader.split(" ")[1];
     const decoded = await admin.auth().verifyIdToken(idToken);
+    if (!hasVerifiedEmail(decoded)) {
+      return res.status(403).json({ message: UNVERIFIED_EMAIL_MESSAGE });
+    }
     const user = await storage.getUser(decoded.uid);
     (req as any).user = user;
     next();
@@ -290,7 +293,7 @@ export interface IStorage {
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
   generateShareId(snippetId: number): Promise<string>;
-  toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet>;
+  setSnippetPublic(snippetId: number, isPublic: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
   getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;

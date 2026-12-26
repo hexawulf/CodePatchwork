@@ -89,10 +89,11 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     expect(favToggled.isFavorite).toBe(true);
     await storage.toggleSnippetFavorite(priv.id);
 
-    const pubToggled = await storage.toggleSnippetPublic(priv.id);
-    expect(pubToggled.isPublic).toBe(true);
-    await storage.toggleSnippetPublic(priv.id);
-    expect((await storage.toggleSnippetPublic(priv.id, false)).isPublic).toBe(false);
+    const published = await storage.setSnippetPublic(priv.id, true);
+    expect(published.isPublic).toBe(true);
+    expect(published.shareId).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect((await storage.setSnippetPublic(priv.id, false)).isPublic).toBe(false);
+    expect((await storage.setSnippetPublic(priv.id, false)).isPublic).toBe(false);
 
     // 3. Multi-tag filter, wildcard search escaping, languages & tags listing
     const multiTagged = await storage.getSnippets({
@@ -266,6 +267,56 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
       await storage.deleteSnippet(pubFav.id);
       await storage.deleteSnippet(explicitPriv.id);
       await storage.deleteSnippet(nullId);
+    }
+  });
+
+  it("AUTHN-001: two accounts with the same address can both sign in", async () => {
+    const other = `${uid}-second`;
+    const row = { email: `${uid}@example.test`, displayName: "X", photoURL: null };
+    try {
+      await storage.upsertUser({ id: uid, ...row });
+      expect((await storage.upsertUser({ id: other, ...row })).id).toBe(other);
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = $1", [other]);
+    }
+  });
+
+  it("API-101 and API-106: bounds a list by code size and reports usage", async () => {
+    const who = `${uid}-usage`;
+    const make = (title: string, code: string, isPublic: boolean) =>
+      storage.createSnippet({ title, code, language: "text", userId: who, isPublic });
+    try {
+      expect(await storage.getSnippetUsage(who)).toEqual({ snippets: 0, publicSnippets: 0, codeBytes: 0 });
+      await make("oldest", "a".repeat(600), true);
+      await make("middle", "\u20ac".repeat(100), true); // 300 bytes
+      await make("private", "p".repeat(10), false);
+      await make("newest", "c".repeat(500), true);
+      expect(await storage.getSnippetUsage(who)).toEqual({ snippets: 4, publicSnippets: 3, codeBytes: 1410 });
+
+      const list = async (maxCodeBytes: number, limit = 500, offset = 0) =>
+        (await storage.getSnippets({ userId: who, isPublic: true, maxCodeBytes, limit, offset })).map((s) => s.title);
+      expect(await list(5_000)).toEqual(["newest", "middle", "oldest"]);
+      expect(await list(800)).toEqual(["newest", "middle"]);
+      expect(await list(799)).toEqual(["newest"]);
+      expect(await list(499)).toEqual([]);
+      expect(await list(5_000, 1, 1)).toEqual(["middle"]);
+    } finally {
+      await pool.query("DELETE FROM snippets WHERE userid = $1", [who]);
+    }
+  });
+
+  it("INJECTION-003: a statement over the time limit is cancelled and recognised", async () => {
+    const { isDatabaseBusy } = await import("../dbErrors");
+    expect((await pool.query("SHOW statement_timeout")).rows[0].statement_timeout).toBe("10s");
+    const client = await pool.connect();
+    try {
+      await client.query("SET statement_timeout = 50");
+      const err = await client.query("SELECT pg_sleep(2)").catch((e: unknown) => e);
+      expect(isDatabaseBusy(err)).toBe(true);
+      expect(isDatabaseBusy(new Error("Failed query", { cause: err }))).toBe(true);
+      expect(isDatabaseBusy(new Error("other"))).toBe(false);
+    } finally {
+      client.release(true);
     }
   });
 });

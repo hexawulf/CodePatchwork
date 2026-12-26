@@ -40,6 +40,7 @@ function mintUnsignedIdToken(uid: string): string {
     iat: now,
     exp: now + 3600,
     email: `${uid}@example.test`,
+    email_verified: true,
     name: displayName,
     firebase: {},
   };

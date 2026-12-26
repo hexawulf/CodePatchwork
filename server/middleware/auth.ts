@@ -1,6 +1,7 @@
 import type { Request, RequestHandler } from "express";
-import { getAuth } from "firebase-admin/auth";
+import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import type { User } from "@shared/schema";
+import { isDatabaseBusy } from "../dbErrors";
 import { storage } from "../storage";
 import logger from "../logger";
 
@@ -22,6 +23,16 @@ function extractBearerToken(req: Request): string | null {
   return token || null;
 }
 
+export const UNVERIFIED_EMAIL_MESSAGE = "Forbidden: Verify your email address first";
+
+/**
+ * Only accounts with a verified address may act. Google accounts always have one; an
+ * email/password account can be opened by anyone in the name of any address.
+ */
+export function hasVerifiedEmail(token: DecodedIdToken): boolean {
+  return token.email_verified === true;
+}
+
 /** Auth middleware — verifies Firebase ID Token from Authorization header. */
 export const authMiddleware: RequestHandler = async (req, res, next) => {
   try {
@@ -30,6 +41,9 @@ export const authMiddleware: RequestHandler = async (req, res, next) => {
       return res.status(401).json({ message: "Unauthorized: No token" });
     }
     const decoded = await getAuth().verifyIdToken(idToken);
+    if (!hasVerifiedEmail(decoded)) {
+      return res.status(403).json({ message: UNVERIFIED_EMAIL_MESSAGE });
+    }
     const user = await storage.getUser(decoded.uid);
     if (!user) {
       return res.status(404).json({ message: "User not found" });
@@ -39,22 +53,28 @@ export const authMiddleware: RequestHandler = async (req, res, next) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     logger.error("Auth middleware error:", message);
+    if (isDatabaseBusy(err)) {
+      return res.status(503).json({ message: "The server is busy. Please try again." });
+    }
     res.status(401).json({ message: "Unauthorized: Invalid token" });
   }
 };
 
 /** Optional auth — attaches user if a valid bearer token is present, continues regardless. */
-export const optionalAuthMiddleware: RequestHandler = async (req, _res, next) => {
+export const optionalAuthMiddleware: RequestHandler = async (req, res, next) => {
   try {
     const idToken = extractBearerToken(req);
     if (idToken) {
       const decoded = await getAuth().verifyIdToken(idToken);
-      const user = await storage.getUser(decoded.uid);
+      const user = hasVerifiedEmail(decoded) ? await storage.getUser(decoded.uid) : undefined;
       if (user) {
         req.user = user;
       }
     }
-  } catch {
+  } catch (err: unknown) {
+    if (isDatabaseBusy(err)) {
+      return res.status(503).json({ message: "The server is busy. Please try again." });
+    }
     // Silently continue without auth
   }
   next();

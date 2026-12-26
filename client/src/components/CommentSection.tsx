@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { isDemoMode } from "@/demo/demoMode";
 import type { CommentView } from "@shared/types";
+import { LIMITS } from "@shared/limits";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -95,6 +96,7 @@ export default function CommentSection({ snippetId }: CommentSectionProps) {
             value={newComment}
             onChange={(e) => setNewComment(e.target.value)}
             placeholder="Add a comment..."
+            maxLength={LIMITS.comment}
             className="mb-2 min-h-[88px]"
           />
           <Button type="submit" size="sm" disabled={isSubmitting || !newComment.trim()}>

@@ -1,8 +1,10 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { z } from "zod";
+import { LIMITS } from "@shared/limits";
 import type { Collection, Comment, Snippet, User } from "@shared/schema";
 import type { CollectionView, CommentView, SnippetView, UserView } from "@shared/types";
 import { storage, type SnippetFilters } from "../storage";
+import { isDatabaseBusy } from "../dbErrors";
 import logger from "../logger";
 
 const MAX_ID = 2147483647; // Postgres 32-bit serial
@@ -53,6 +55,16 @@ function parseBoundedInt(value: unknown, min: number, max: number): number | und
   return Math.min(Math.max(num, min), max);
 }
 
+/** Like queryStrings, but refuses lists and values that no real filter needs. */
+function filterValues(name: string, value: unknown, maxLength: number): string | string[] | undefined {
+  const parsed = queryStrings(value);
+  const list = parsed === undefined ? [] : [parsed].flat();
+  if (list.length > LIMITS.filterValues || list.some((v) => v.length > maxLength)) {
+    throw new HttpError(400, `Too many or too long ${name} filters`);
+  }
+  return parsed;
+}
+
 /** Build validated snippet filters from Express query params. */
 export function buildSnippetFilters(
   query: Request["query"],
@@ -60,11 +72,14 @@ export function buildSnippetFilters(
 ): SnippetFilters {
   const filters: SnippetFilters = { ...base };
   if (typeof query.search === "string" && query.search) {
+    if (query.search.length > LIMITS.search) {
+      throw new HttpError(400, `Search cannot exceed ${LIMITS.search} characters`);
+    }
     filters.search = query.search;
   }
-  const language = queryStrings(query.language);
+  const language = filterValues("language", query.language, LIMITS.language);
   if (language) filters.language = language;
-  const tag = queryStrings(query.tag);
+  const tag = filterValues("tag", query.tag, LIMITS.tag);
   if (tag) filters.tag = tag;
   if (query.favorites === "true") filters.favorites = true;
   if (base.isPublic === undefined) {
@@ -163,11 +178,14 @@ export function asyncHandler(
         return res.status(err.status).json({ message: err.message });
       }
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid data", errors: err.issues });
+        return res.status(400).json({ message: err.issues[0]?.message ?? "Invalid data", errors: err.issues });
       }
       const message = err instanceof Error ? err.message : String(err);
       logger.error(`${label} error:`, message);
       if (!res.headersSent) {
+        if (isDatabaseBusy(err)) {
+          return res.status(503).json({ message: "The server is busy. Please try again." });
+        }
         res.status(500).json({ message: fallbackMessage });
       }
     }
