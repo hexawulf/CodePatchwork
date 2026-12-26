@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Redact owner-only `isFavorite` flags from public/shared snippet responses for non-owners, report `favorites: 0` on signed-out `/api/meta`, and set `Cache-Control: private, no-cache` on authenticated responses to `/api/public/snippets`, `/api/public/snippets/:id`, and `/api/meta`.
 
 ### Changed
+- Renamed the signed-in start page to **Your Snippets** with URL-backed All / Private / Public visibility tabs (`/?visibility=private|public&favorites=1`), grouped Private-first and Public sections on All, explicit Private and Public icon+text badges on cards in grid and list views, grouped sidebar links (`Your Snippets` and `Discover`), visibility-scoped language/tag facets, tailored empty states with direct actions, and a single-row mobile filter toolbar.
 - Attached `optionalAuthMiddleware` to `GET /api/public/snippets` and `GET /api/public/snippets/:id` so signed-in viewers receive accurate `isOwner` flags.
 - Updated `GET /api/snippets?visibility=private` to match `ispublic IS NOT TRUE` (aligning NULL rows with private counts) and added signed-in `GET /api/meta?visibility=private|public` facet scoping while preserving full-library counts.
 

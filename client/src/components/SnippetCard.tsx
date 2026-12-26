@@ -279,8 +279,14 @@ const SnippetCard = memo(function SnippetCard({
             ))}
           {!isPublicView && snippet.isPublic && (
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-              <Globe className="h-3 w-3" />
+              <Globe className="h-3 w-3" aria-hidden="true" />
               Public
+            </span>
+          )}
+          {!isPublicView && !snippet.isPublic && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              Private
             </span>
           )}
           {snippet.tags?.slice(0, 4).map((tag) =>
@@ -328,10 +334,7 @@ const SnippetCard = memo(function SnippetCard({
         {viewMode === "list" && (
           <div className="mt-auto hidden pt-3 text-[11px] text-muted-foreground md:flex md:items-center md:justify-between">
             <span>Updated {formatDistanceToNow(new Date(snippet.updatedAt), { addSuffix: true })}</span>
-            <span className="inline-flex items-center gap-1">
-              {!snippet.isPublic && <Lock className="h-3 w-3 opacity-60" />}
-              {snippet.viewCount ?? 0} views
-            </span>
+            <span>{snippet.viewCount ?? 0} views</span>
           </div>
         )}
       </div>

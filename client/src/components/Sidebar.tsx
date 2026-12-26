@@ -1,8 +1,10 @@
 import { Link, useLocation } from "wouter";
 import {
   Code2,
+  Compass,
   Star,
   Globe,
+  Lock,
   FolderOpen,
   Settings,
   Sun,
@@ -12,9 +14,10 @@ import {
   X,
   Command,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { LibraryMeta } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { libraryHref, metaQueryUrl, useLibraryView } from "@/hooks/useLibraryView";
 import { getLanguageColor } from "@/lib/constants";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -32,18 +35,18 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
     toggleLanguage,
     selectedTags,
     toggleTag,
-    favoritesOnly,
-    setFavoritesOnly,
-    visibility,
-    setVisibility,
     clearFilters,
     setImportExportOpen,
     setAboutOpen,
     setCommandOpen,
   } = useSnippetContext();
 
+  const { visibility, favoritesOnly } = useLibraryView();
+  const isLibrary = location === "/";
+  const metaUrl = isLibrary ? metaQueryUrl(visibility) : "/api/meta";
   const { data: meta } = useQuery<LibraryMeta>({
-    queryKey: ["/api/meta"],
+    queryKey: [metaUrl],
+    placeholderData: keepPreviousData,
   });
 
   const goToLibrary = () => {
@@ -51,31 +54,50 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
     onClose?.();
   };
 
-  const selectAll = () => {
-    clearFilters();
-    goToLibrary();
-  };
-
-  const selectFavorites = () => {
-    setVisibility("all");
-    setFavoritesOnly(true);
-    goToLibrary();
-  };
-
-  const selectPublic = () => {
-    setFavoritesOnly(false);
-    setVisibility("public");
-    goToLibrary();
-  };
-
-  const isLibrary = location === "/";
-  const isAllActive = isLibrary && !favoritesOnly && visibility === "all";
-  const isFavActive = isLibrary && favoritesOnly;
-  const isPubActive = isLibrary && visibility === "public" && !favoritesOnly;
+  const counts = meta?.counts;
+  const mine = [
+    {
+      label: "All",
+      icon: Code2,
+      href: "/",
+      active: isLibrary && !favoritesOnly && visibility === "all",
+      count: counts?.total,
+    },
+    {
+      label: "Private",
+      icon: Lock,
+      href: libraryHref("private"),
+      active: isLibrary && !favoritesOnly && visibility === "private",
+      count: counts ? counts.total - counts.public : undefined,
+    },
+    {
+      label: "Public",
+      icon: Globe,
+      href: libraryHref("public"),
+      active: isLibrary && !favoritesOnly && visibility === "public",
+      count: counts?.public,
+    },
+    {
+      label: "Favorites",
+      icon: Star,
+      href: libraryHref("all", true),
+      active: isLibrary && favoritesOnly,
+      count: counts?.favorites,
+    },
+    {
+      label: "Collections",
+      icon: FolderOpen,
+      href: "/collections",
+      active: location.startsWith("/collections"),
+      count: counts?.collections,
+    },
+  ];
+  const groupCls =
+    "mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
   const navBtn = (active: boolean) =>
     cn(
-      "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+      "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       active
         ? "bg-primary/15 text-primary"
         : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -89,10 +111,13 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
     <aside className={cn("flex flex-col bg-card", className)}>
       {/* Brand header */}
       <div className="flex h-14 items-center justify-between border-b border-border px-4">
-        <button
-          type="button"
-          onClick={selectAll}
-          className="flex items-center gap-2.5 text-left"
+        <Link
+          href="/"
+          onClick={() => {
+            clearFilters();
+            onClose?.();
+          }}
+          className="flex items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground shadow-sm">
             CP
@@ -100,7 +125,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
           <span className="text-[15px] font-bold tracking-tight text-foreground">
             CodePatchwork
           </span>
-        </button>
+        </Link>
         {onClose && (
           <button
             type="button"
@@ -114,49 +139,45 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
       </div>
 
       {/* Main Nav + Facets */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-6">
-        <div className="space-y-0.5">
-          <button type="button" onClick={selectAll} className={navBtn(isAllActive)}>
-            <span className="flex items-center gap-2.5">
-              <Code2 className="h-4 w-4" />
-              All Snippets
-            </span>
-            {meta && (
-              <span className={countCls(isAllActive)}>{meta.counts.total}</span>
-            )}
-          </button>
-
-          <button type="button" onClick={selectFavorites} className={navBtn(isFavActive)}>
-            <span className="flex items-center gap-2.5">
-              <Star className="h-4 w-4" />
-              Favorites
-            </span>
-            {meta && (
-              <span className={countCls(isFavActive)}>{meta.counts.favorites}</span>
-            )}
-          </button>
-
-          <button type="button" onClick={selectPublic} className={navBtn(isPubActive)}>
-            <span className="flex items-center gap-2.5">
-              <Globe className="h-4 w-4" />
-              Public
-            </span>
-            {meta && (
-              <span className={countCls(isPubActive)}>{meta.counts.public}</span>
-            )}
-          </button>
-
-          <Link href="/collections" onClick={onClose}>
-            <div className={navBtn(location.startsWith("/collections"))}>
-              <span className="flex items-center gap-2.5">
-                <FolderOpen className="h-4 w-4" />
-                Collections
-              </span>
-              {meta && (
-                <span className={countCls(location.startsWith("/collections"))}>{meta.counts.collections}</span>
-              )}
-            </div>
-          </Link>
+      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-6">
+        <div>
+          <div id="nav-mine" className={groupCls}>Your Snippets</div>
+          <ul aria-labelledby="nav-mine" className="space-y-0.5">
+            {mine.map(({ label, icon: Icon, href, active, count }) => (
+              <li key={label}>
+                <Link
+                  href={href}
+                  onClick={onClose}
+                  aria-current={active ? "page" : undefined}
+                  className={navBtn(active)}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    {label}
+                  </span>
+                  <span className={cn(countCls(active), "tabular-nums")}>{count ?? "\u2013"}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div id="nav-discover" className={groupCls}>Discover</div>
+          <ul aria-labelledby="nav-discover" className="space-y-0.5">
+            <li>
+              <Link
+                href="/explore"
+                onClick={onClose}
+                aria-current={location === "/explore" ? "page" : undefined}
+                className={navBtn(location === "/explore")}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Compass className="h-4 w-4" aria-hidden="true" />
+                  Public gallery
+                </span>
+              </Link>
+            </li>
+          </ul>
         </div>
 
         {/* Languages with counts */}
@@ -256,7 +277,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
             <Command className="h-3.5 w-3.5" />
             Quick actions
           </span>
-          <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">⌘K</kbd>
+          <kbd className="rounded bg-muted px-1 py-0.5 text-[11px]">⌘K</kbd>
         </button>
 
         <div className="flex items-center justify-between pt-1">
