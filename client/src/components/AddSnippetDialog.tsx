@@ -104,7 +104,8 @@ export default function AddSnippetDialog({
   };
 
   const handleCodeKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Tab") return;
+    // Tab indents; Shift+Tab leaves the field, so keyboard users are not trapped.
+    if (e.key !== "Tab" || e.shiftKey) return;
     e.preventDefault();
     const target = e.currentTarget;
     const start = target.selectionStart;

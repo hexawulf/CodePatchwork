@@ -11,9 +11,9 @@ export const REPORT =
   process.env.E2E_RESULTS_FILE || path.join(__dirname, "..", "playwright-report", "e2e-results.json");
 
 export const MIN_PASSED = {
-  local: 14,
+  local: 21,
   live: 14,
-  auth: 9,
+  auth: 10,
 };
 
 export function check(report, mode) {

@@ -208,10 +208,13 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await expect(codeInput).toBeFocused();
     await page.keyboard.type("console.log('keyboard');");
 
-    // Note: AddSnippetDialog captures Tab inside #snippet-code for indentation (documented out-of-scope).
-    // Move keyboard focus to Create Snippet and activate it via Enter (zero mouse clicks).
+    // Tab indents inside the code field; Shift+Tab leaves it and wraps round to the submit button.
     const createBtn = page.getByRole("button", { name: "Create Snippet" });
-    await createBtn.focus();
+    for (let i = 0; i < 25; i++) {
+      const focused = await createBtn.evaluate((el) => document.activeElement === el);
+      if (focused) break;
+      await page.keyboard.press("Shift+Tab");
+    }
     await expect(createBtn).toBeFocused();
     await page.keyboard.press("Enter");
 
@@ -246,11 +249,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
 
     await expect(kbCard).toHaveCount(0);
 
-    expect(
-      (await tracker.getCspViolations()).filter(
-        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
-      ),
-    ).toEqual([]);
+    expect(await tracker.getCspViolations()).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.consoleErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
@@ -416,11 +415,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       });
     }
 
-    expect(
-      (await tracker.getCspViolations()).filter(
-        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
-      ),
-    ).toEqual([]);
+    expect(await tracker.getCspViolations()).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
   });
@@ -496,11 +491,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("Rust Utilities")).toHaveCount(0);
 
-    expect(
-      (await tracker.getCspViolations()).filter(
-        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
-      ),
-    ).toEqual([]);
+    expect(await tracker.getCspViolations()).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
   });
@@ -818,6 +809,54 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     }
   });
 
+  test("import stays open while running, warns about an unconfirmed batch, and its error is readable", async ({
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "erin-imp");
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    await page.goto("/?e2eAuth=erin-imp", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: /import \/ export/i }).click();
+    const items = Array.from({ length: 150 }, (_, i) => ({ title: `Erin ${i}`, code: `c${i}`, language: "text" }));
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "erin.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(items), "utf8"),
+    });
+
+    // Batch 2 reaches the server and is saved, but a proxy answers 504 in its place.
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let calls = 0;
+    await page.route("**/api/snippets/import", async (route) => {
+      if (++calls !== 2) return route.continue();
+      await route.fetch();
+      await held;
+      return route.fulfill({ status: 504, contentType: "text/html", body: "<html>504 Gateway Time-out</html>" });
+    });
+
+    await page.getByRole("button", { name: "Import (150)" }).click();
+    await expect(page.getByText("Importing 100 of 150", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByText("Importing 100 of 150", { exact: true })).toBeVisible();
+    answer();
+
+    const alert = page.getByRole("dialog").getByRole("alert");
+    await expect(alert).toContainText("The server did not answer (HTTP 504).");
+    await expect(alert).toContainText("may or may not have been saved");
+    await expect(alert).toContainText("50 unconfirmed snippets");
+    await expect(alert).not.toContainText("<html>");
+
+    const saved = await request.get("/api/snippets", { headers: { Authorization: `Bearer ${token}` } });
+    expect((await saved.json()) as SnippetDto[]).toHaveLength(150);
+
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"] [role="alert"]').withTags(["wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
+    await clearUserData(request, "erin-imp");
+  });
+
   test("enforcing CSP blocks eval('1') inside the signed-in page", async ({ page, request }) => {
     await clearUserData(request, "alice");
     await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
@@ -880,11 +919,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
 
-    expect(
-      (await tracker.getCspViolations()).filter(
-        (v) => !(v.effectiveDirective === "connect-src" && v.blockedURI.startsWith("https://fonts.googleapis.com/")),
-      ),
-    ).toEqual([]);
+    expect(await tracker.getCspViolations()).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
   });
 
