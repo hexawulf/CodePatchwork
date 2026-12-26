@@ -90,9 +90,9 @@ vi.mock("../storage", () => {
       state.snippets.set(id, { ...state.snippets.get(id), shareId });
       return shareId;
     },
-    toggleSnippetPublic: async (id: number) => {
+    toggleSnippetPublic: async (id: number, target?: boolean) => {
       const cur = state.snippets.get(id);
-      const isPublic = !cur.isPublic;
+      const isPublic = target ?? !cur.isPublic;
       const row = { ...cur, isPublic, shareId: isPublic && !cur.shareId ? `share-${id}` : cur.shareId };
       state.snippets.set(id, row);
       return row;
@@ -530,6 +530,18 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     const pub = await request(app).post("/api/snippets/1/publish").set(ALICE);
     expect(pub.status).toBe(200);
     expect(pub.body.isPublic).toBe(true);
+  });
+
+  it("publish with isPublic sets that visibility however often it is sent, and rejects other types", async () => {
+    const app = await makeApp();
+    for (const isPublic of [false, false, true, true, false]) {
+      const res = await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic });
+      expect(res.status).toBe(200);
+      expect(res.body.isPublic).toBe(isPublic);
+    }
+    expect((await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic: "yes" })).status).toBe(400);
+    expect((await request(app).post("/api/snippets/1/publish").set(BOB).send({ isPublic: true })).status).toBe(403);
+    expect(state.snippets.get(1).isPublic).toBe(false);
   });
 
   it("GET /api/shared/:shareId and /raw enforce visibility and return text/plain", async () => {

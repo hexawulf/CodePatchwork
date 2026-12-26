@@ -59,6 +59,22 @@ async function getAuthToken(): Promise<string | null> {
   return null;
 }
 
+let authEpoch = 0;
+
+/** Remember who is signed in now; the returned check says whether that has changed since. */
+function watchSession(): () => boolean {
+  const epoch = authEpoch;
+  const uid = auth.currentUser?.uid ?? null;
+  return () => epoch !== authEpoch || (auth.currentUser?.uid ?? null) !== uid;
+}
+
+/**
+ * Send one API request for the current account.
+ *
+ * If the account changes before the answer is in, the promise never settles. The code that waits
+ * for it belongs to the previous account: letting it run would restore that account's snippets into
+ * the shared cache, show its toasts, or send the rest of its import with the next account's token.
+ */
 export async function apiRequest<T = unknown>(
   method: string,
   url: string,
@@ -72,8 +88,27 @@ export async function apiRequest<T = unknown>(
     return (await demoRequest(method, url, data)) as T;
   }
 
+  const sessionChanged = watchSession();
+  const never = () => new Promise<never>(() => {});
   const token = await getAuthToken();
+  if (sessionChanged()) return never();
 
+  try {
+    const result = await sendRequest<T>(method, url, token, data, options);
+    return sessionChanged() ? never() : result;
+  } catch (error) {
+    if (sessionChanged()) return never();
+    throw error;
+  }
+}
+
+async function sendRequest<T>(
+  method: string,
+  url: string,
+  token: string | null,
+  data: unknown,
+  options: ApiRequestOptions,
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (data !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -109,8 +144,6 @@ export async function apiRequest<T = unknown>(
 
 type UnauthorizedBehavior = "returnNull" | "throw";
 
-let authEpoch = 0;
-
 /**
  * Cancel in-flight queries and clear the shared cache on any auth identity change.
  * Advancing authEpoch also ensures any response that beat cancellation is discarded.
@@ -127,11 +160,10 @@ export function getQueryFn<T>({
   on401: UnauthorizedBehavior;
 }): QueryFunction<T> {
   return async ({ queryKey, signal }) => {
-    const requestEpoch = authEpoch;
-    const requestUid = auth.currentUser?.uid ?? null;
+    const sessionChanged = watchSession();
     const token = await getAuthToken();
 
-    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+    if (sessionChanged()) {
       throw new DOMException("Auth session changed", "AbortError");
     }
 
@@ -145,7 +177,7 @@ export function getQueryFn<T>({
       signal,
     });
 
-    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+    if (sessionChanged()) {
       throw new DOMException("Auth session changed", "AbortError");
     }
 
@@ -156,7 +188,7 @@ export function getQueryFn<T>({
     await throwIfResNotOk(res);
     const data = (await res.json()) as T;
 
-    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+    if (sessionChanged()) {
       throw new DOMException("Auth session changed", "AbortError");
     }
 

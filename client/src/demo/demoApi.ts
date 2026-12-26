@@ -68,7 +68,7 @@ function read(pathname: string, params: URLSearchParams): unknown {
 
   if (pathname === "/api/public/snippets") {
     const galleryPool = [
-      ...DEMO_SNIPPETS.filter((s) => s.isPublic),
+      ...DEMO_SNIPPETS.filter((s) => s.isPublic).map((s) => ({ ...s, isOwner: true })),
       ...DEMO_COMMUNITY_SNIPPETS,
     ];
     const galleryParams = new URLSearchParams(params);

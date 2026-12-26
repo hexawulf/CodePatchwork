@@ -159,6 +159,14 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
           <DialogPrimitive.Content
+            onCloseAutoFocus={() => {
+              // The card that opened the drawer may have left this tab. Never drop focus to <body>.
+              requestAnimationFrame(() => {
+                if (document.activeElement === document.body) {
+                  document.querySelector<HTMLElement>("main h1")?.focus();
+                }
+              });
+            }}
             className="fixed inset-y-0 right-0 z-50 flex w-full max-w-3xl flex-col border-l border-border bg-card shadow-2xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right"
           >
             {snippet && (

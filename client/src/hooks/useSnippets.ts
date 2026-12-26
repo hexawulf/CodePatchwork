@@ -41,16 +41,17 @@ export function useSnippets({
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     placeholderData: (previousData) => {
-      const allCached = queryClient.getQueryData<Snippet[]>(["/api/snippets"]);
-      if (allCached && !search && !languages?.length && !tags?.length) {
-        return allCached.filter((s) => {
-          if (favoritesOnly && !s.isFavorite) return false;
-          if (visibility === "public") return s.isPublic === true;
-          if (visibility === "private") return s.isPublic !== true;
-          return true;
-        });
-      }
-      return previousData;
+      const unfiltered = !search && !languages?.length && !tags?.length;
+      const allCached = unfiltered
+        ? queryClient.getQueryData<Snippet[]>(["/api/snippets"])
+        : undefined;
+      // Also filter the previous tab's rows: private cards must never show under "Public".
+      return (allCached ?? previousData)?.filter((s) => {
+        if (favoritesOnly && !s.isFavorite) return false;
+        if (visibility === "public") return s.isPublic === true;
+        if (visibility === "private") return s.isPublic !== true;
+        return true;
+      });
     },
   });
 

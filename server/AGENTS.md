@@ -290,7 +290,7 @@ export interface IStorage {
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
   generateShareId(snippetId: number): Promise<string>;
-  toggleSnippetPublic(snippetId: number): Promise<Snippet>;
+  toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
   getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;

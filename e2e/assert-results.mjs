@@ -13,7 +13,7 @@ export const REPORT =
 export const MIN_PASSED = {
   local: 22,
   live: 14,
-  auth: 21,
+  auth: 27,
 };
 
 export function check(report, mode) {
