@@ -141,7 +141,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     const tracker = await attachErrorAndCspTrackers(page);
 
     await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 
     // 1. Create snippet
@@ -406,7 +406,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       // Transition from PublicHome to authenticated dashboard via Sign in button
       await anonPage.goto("/?e2eSignInAs=alice", { waitUntil: "networkidle" });
       await anonPage.getByRole("button", { name: /sign in with google/i }).click();
-      await expect(anonPage.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+      await expect(anonPage.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
       await expect(anonPage.getByText("Alice Private Only Secret")).toBeVisible();
     } finally {
       await anonContext.close();
@@ -553,7 +553,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       await expect(alicePage.getByText("Alice Top Secret Vault")).toBeVisible();
 
       await bobPage.goto("/?e2eAuth=bob", { waitUntil: "networkidle" });
-      await expect(bobPage.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+      await expect(bobPage.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
       await expect(bobPage.getByText("Alice Top Secret Vault")).toHaveCount(0);
 
       // Bob cannot view Alice's private shared link
@@ -860,7 +860,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
   test("enforcing CSP blocks eval('1') inside the signed-in page", async ({ page, request }) => {
     await clearUserData(request, "alice");
     await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
 
     // Playwright's page.evaluate runs inside a CDP DevTools frame that bypasses page CSP
     // synchronously; scheduling eval('1') in a fresh macrotask inside a document script runs
@@ -1359,5 +1359,370 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     expect(await tracker.getCspViolations()).toEqual([]);
     expect(tracker.pageErrors).toEqual([]);
     expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("WP3: Your Snippets tabs, counts, groups, reload/Back, scoped facets, badges, keyboard nav, and empty states", async ({
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "alice");
+    const tracker = await attachErrorAndCspTrackers(page);
+
+    // 1. Empty state: no snippets at all
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
+    await expect(
+      page.getByText("Everything you have saved. Private snippets are visible only to you."),
+    ).toBeVisible();
+    await expect(page.getByText("Save your first snippet")).toBeVisible();
+    await expect(page.getByText("It stays private until you publish it.")).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button", { name: "New Snippet" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button", { name: "Import" })).toBeVisible();
+
+    // Sidebar has Your Snippets & Discover groups with real links
+    const aside = page.locator("aside").first();
+    await expect(aside.getByText("Your Snippets")).toBeVisible();
+    await expect(aside.getByText("Discover")).toBeVisible();
+    await expect(aside.getByRole("link", { name: /^All\b/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(aside.getByRole("link", { name: "Public gallery" })).toHaveAttribute(
+      "href",
+      "/explore",
+    );
+
+    // 2. Seed 1 private snippet -> Public tab empty state + "Show private snippets" action
+    const privRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 Private Note",
+        code: "puts 'priv'",
+        language: "ruby",
+        tags: ["priv-only"],
+        isPublic: false,
+      },
+    });
+    const privSnip = (await privRes.json()) as SnippetDto;
+
+    await page.goto("/?e2eAuth=alice&visibility=public", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
+    await expect(page.getByText("Anyone can find these in the public gallery.")).toBeVisible();
+    await expect(page.getByText("Nothing published yet")).toBeVisible();
+    await expect(
+      page.getByText("Publish a snippet to share it in the public gallery."),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Show private snippets" }).click();
+    await expect(page).toHaveURL(/visibility=private/);
+    await expect(page.getByText("Only you can see these.")).toBeVisible();
+    await expect(page.getByText("WP3 Private Note")).toBeVisible();
+
+    // 3. Seed 2 public snippets and delete the private one -> Private tab empty state
+    const pub1Res = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 Public Alpha",
+        code: "package main // alpha",
+        language: "go",
+        tags: ["pub-only", "common"],
+        isPublic: true,
+      },
+    });
+    expect(pub1Res.status()).toBe(201);
+    const pub2Res = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 Public Beta",
+        code: "package main // beta",
+        language: "go",
+        tags: ["pub-only"],
+        isPublic: true,
+      },
+    });
+    expect(pub2Res.status()).toBe(201);
+    await request.delete(`/api/snippets/${privSnip.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    await page.goto("/?e2eAuth=alice&visibility=private", { waitUntil: "networkidle" });
+    await expect(page.getByText("No private snippets")).toBeVisible();
+    await expect(page.getByText("New snippets start here. Only you can see them.")).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button", { name: "New Snippet" })).toBeVisible();
+
+    // 4. Add private snippet back (now 1 private + 2 public = 3 total)
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 Private Gamma",
+        code: "puts 'gamma'",
+        language: "ruby",
+        tags: ["priv-only", "common"],
+        isPublic: false,
+      },
+    });
+
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+    await expect(visNav.getByRole("link", { name: /All\s*3/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(visNav.getByRole("link", { name: /Private\s*1/ })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*2/ })).toBeVisible();
+
+    // Groups on All tab: Private first, Public second
+    const groupHeadings = page.locator("main section h2");
+    await expect(groupHeadings).toHaveText(["Private", "Public"]);
+
+    // Every card displays Private or Public badge in both grid and list view
+    const privCard = page.getByRole("article").filter({ hasText: "WP3 Private Gamma" });
+    const pubCard = page.getByRole("article").filter({ hasText: "WP3 Public Alpha" });
+    await expect(privCard.getByText("Private", { exact: true })).toBeVisible();
+    await expect(pubCard.getByText("Public", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "List view" }).click();
+    await expect(privCard.getByText("Private", { exact: true })).toBeVisible();
+    await expect(pubCard.getByText("Public", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Grid view" }).click();
+
+    // Filtered group count ("1 of 2") while tab totals stay unchanged (3 / 1 / 2)
+    await aside.getByRole("button", { name: /#common/ }).click();
+    await expect(page.locator("main section").nth(1)).toContainText("1 of 2");
+    await expect(visNav.getByRole("link", { name: /All\s*3/ })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*2/ })).toBeVisible();
+
+    // Filters match nothing -> Clear filters button
+    await page.getByPlaceholder(/search snippets/i).fill("zzz-no-match-999");
+    await page.getByPlaceholder(/search snippets/i).press("Enter");
+    await expect(page.getByText("No matching snippets")).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.getByRole("article")).toHaveCount(3);
+
+    // Scoped languages & tags follow the open tab; selected language stays removable as chip
+    await aside.getByRole("button", { name: /go\s*2/i }).click();
+    await visNav.getByRole("link", { name: /Private/ }).click();
+    await expect(page).toHaveURL(/visibility=private/);
+    await expect(aside.getByText("ruby", { exact: true })).toBeVisible();
+    await expect(aside.getByText("go", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Remove go filter" })).toBeVisible();
+    await page.getByRole("button", { name: "Remove go filter" }).click();
+    await expect(page.getByRole("article")).toHaveCount(1);
+
+    // Reload and browser Back/Forward preserve tab; invalid visibility falls back to All
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(visNav.getByRole("link", { name: /Private/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await visNav.getByRole("link", { name: /Public/ }).click();
+    await expect(page).toHaveURL(/visibility=public/);
+    await page.goBack();
+    await expect(page).toHaveURL(/visibility=private/);
+    await expect(visNav.getByRole("link", { name: /Private/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    // Keyboard navigation: focus Private tab, press Tab to Public, press Enter
+    const privTab = visNav.getByRole("link", { name: /Private/ });
+    const pubTab = visNav.getByRole("link", { name: /Public/ });
+    await privTab.focus();
+    await page.keyboard.press("Tab");
+    await expect(pubTab).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/visibility=public/);
+    await expect(pubTab).toHaveAttribute("aria-current", "page");
+
+    // Invalid visibility value means All
+    await page.goto("/?e2eAuth=alice&visibility=nonsense", { waitUntil: "networkidle" });
+    await expect(visNav.getByRole("link", { name: /All/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByRole("article")).toHaveCount(3);
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("WP3: 390px single-row toolbar, 360px zero overflow, dark/light active tab contrast, and axe 0 across all 3 tabs", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const token = await clearUserData(request, "alice");
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 A11y Private",
+        code: "echo priv",
+        language: "bash",
+        tags: ["ops"],
+        isPublic: false,
+      },
+    });
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP3 A11y Public",
+        code: "echo pub",
+        language: "python",
+        tags: ["py"],
+        isPublic: true,
+      },
+    });
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      for (const theme of ["light", "dark"] as const) {
+        await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
+        for (const tab of ["all", "private", "public"] as const) {
+          const url = tab === "all" ? "/?e2eAuth=alice" : `/?e2eAuth=alice&visibility=${tab}`;
+          await page.goto(url, { waitUntil: "networkidle" });
+          await page.addStyleTag({
+            content:
+              "*, *::before, *::after { animation: none !important; transition: none !important; }",
+          });
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+            .toBe(theme === "dark");
+
+          const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+          const activeLink = visNav.locator('[aria-current="page"]');
+          const inactiveLink = visNav.locator("a:not([aria-current])").first();
+          const styles = await Promise.all([
+            activeLink.evaluate((el) => {
+              const s = getComputedStyle(el);
+              return { bg: s.backgroundColor, fg: s.color };
+            }),
+            inactiveLink.evaluate((el) => {
+              const s = getComputedStyle(el);
+              return { bg: s.backgroundColor, fg: s.color };
+            }),
+          ]);
+          expect(styles[0].bg, `active vs inactive bg (${vp.width} ${theme} ${tab})`).not.toBe(
+            styles[1].bg,
+          );
+          expect(styles[0].fg, `active vs inactive fg (${vp.width} ${theme} ${tab})`).not.toBe(
+            styles[1].fg,
+          );
+
+          // Count badges must be >= 11px
+          const minBadgePx = await page.evaluate(() => {
+            const spans = Array.from(
+              document.querySelectorAll('nav[aria-label="Snippet visibility"] span, aside nav span'),
+            );
+            const sizes = spans
+              .filter((el) => /^\d+$/.test(el.textContent?.trim() ?? ""))
+              .map((el) => parseFloat(getComputedStyle(el).fontSize));
+            return sizes.length ? Math.min(...sizes) : 12;
+          });
+          expect(minBadgePx, `min count badge fontSize (${vp.width} ${theme})`).toBeGreaterThanOrEqual(
+            11,
+          );
+
+          if (vp.width === 390 && tab === "all") {
+            // Single-row filter bar on 390px and no grid/list switch on phones
+            await expect(page.getByRole("button", { name: "Grid view" })).toBeHidden();
+            const langBox = await page.getByRole("button", { name: /language/i }).boundingBox();
+            const tagsBox = await page.getByRole("button", { name: /^Tags/i }).boundingBox();
+            const favBox = await page.getByRole("button", { name: "Favorites only" }).boundingBox();
+            const sortBox = await page.getByRole("combobox", { name: "Sort snippets" }).boundingBox();
+            expect(langBox && tagsBox && favBox && sortBox).toBeTruthy();
+            const ys = [langBox!.y, tagsBox!.y, favBox!.y, sortBox!.y];
+            expect(Math.max(...ys) - Math.min(...ys), `single-row ys=${ys.join(",")}`).toBeLessThanOrEqual(
+              6,
+            );
+          }
+
+          const axe = await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+            .analyze();
+          expect(axe.violations, `axe ${vp.width} ${theme} ${tab}`).toEqual([]);
+        }
+      }
+    }
+
+    // 360px phone width: zero horizontal overflow
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    const overflow360 = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow360, "overflow at 360px").toBeLessThanOrEqual(0);
+  });
+
+  test("WP3: 227 snippets (226 public, 1 private) tab switch renders without a blank frame", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const token = await clearUserData(request, "alice-227");
+    const payload = [
+      {
+        title: "Solo Private Snippet",
+        code: "echo only-private",
+        language: "bash",
+        tags: ["priv"],
+        isPublic: false,
+      },
+      ...Array.from({ length: 226 }, (_, i) => ({
+        title: `Public Fixture #${String(i + 1).padStart(3, "0")}`,
+        code: `export const n = ${i + 1};`,
+        language: i % 2 === 0 ? "typescript" : "python",
+        tags: ["fixture"],
+        isPublic: true,
+      })),
+    ];
+    for (let i = 0; i < payload.length; i += 100) {
+      const res = await request.post("/api/snippets/import", {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { snippets: payload.slice(i, i + 100) },
+      });
+      expect(res.status()).toBe(201);
+    }
+
+    try {
+      await page.goto("/?e2eAuth=alice-227", { waitUntil: "networkidle" });
+      const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+      await expect(visNav.getByRole("link", { name: /All\s*227/ })).toBeVisible();
+      await expect(visNav.getByRole("link", { name: /Private\s*1/ })).toBeVisible();
+      await expect(visNav.getByRole("link", { name: /Public\s*226/ })).toBeVisible();
+
+      await page.evaluate(() => {
+        const w = window as Window & { __blankFrames?: number };
+        w.__blankFrames = 0;
+        const main = document.querySelector("main")!;
+        const observer = new MutationObserver(() => {
+          if (main.querySelectorAll("article").length === 0) {
+            w.__blankFrames = (w.__blankFrames ?? 0) + 1;
+          }
+        });
+        observer.observe(main, { childList: true, subtree: true });
+      });
+
+      await visNav.getByRole("link", { name: /Private/ }).click();
+      await expect(page).toHaveURL(/visibility=private/);
+      await expect(page.getByRole("article")).toHaveCount(1);
+      await expect(page.getByText("Solo Private Snippet")).toBeVisible();
+
+      await visNav.getByRole("link", { name: /Public/ }).click();
+      await expect(page).toHaveURL(/visibility=public/);
+      await expect(page.getByRole("article")).toHaveCount(226);
+
+      await visNav.getByRole("link", { name: /All/ }).click();
+      await expect(page.locator("main section h2")).toHaveText(["Private", "Public"]);
+
+      const blankFrames = await page.evaluate(
+        () => (window as Window & { __blankFrames?: number }).__blankFrames ?? 0,
+      );
+      expect(blankFrames, "blank frames during tab switches").toBe(0);
+    } finally {
+      await clearUserData(request, "alice-227");
+    }
   });
 });

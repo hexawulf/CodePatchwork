@@ -25,7 +25,7 @@ test.describe("No-login demo (/demo)", () => {
     await page.goto("/demo", { waitUntil: "networkidle" });
 
     await expect(page.getByRole("region", { name: "Demo notice" })).toContainText("Read-only");
-    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
     await expect.poll(() => page.getByRole("article").count()).toBeGreaterThanOrEqual(10);
     // The real signed-in workspace: sidebar facets, account menu, New Snippet.
     await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();

@@ -38,7 +38,7 @@ export function invalidateSnippetQueries(qc: QueryClient): Promise<void> {
         typeof first === "string" &&
         (first.startsWith("/api/snippets") ||
           first.startsWith("/api/public/snippets") ||
-          first === "/api/meta" ||
+          first.startsWith("/api/meta") ||
           first === "/api/languages" ||
           first === "/api/tags" ||
           first === "/api/collections")

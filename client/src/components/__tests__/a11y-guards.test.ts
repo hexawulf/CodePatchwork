@@ -16,7 +16,7 @@ function openingTags(source: string, tag: string): string[] {
 describe("library toolbar", () => {
   it("gives every Select trigger on the library page an accessible name", () => {
     const triggers = openingTags(read("pages/Home.tsx"), "SelectTrigger");
-    expect(triggers.length).toBeGreaterThanOrEqual(2);
+    expect(triggers.length).toBeGreaterThanOrEqual(1);
     for (const trigger of triggers) expect(trigger, trigger).toMatch(/aria-label="[^"]+"/);
   });
 });

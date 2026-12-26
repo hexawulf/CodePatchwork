@@ -25,7 +25,10 @@ export function CollectionProvider({ children }: { children: ReactNode }) {
 
   const invalidateCollections = (collectionId?: number, snippetId?: number) => {
     queryClient.invalidateQueries({ queryKey: ["/api/collections"] });
-    queryClient.invalidateQueries({ queryKey: ["/api/meta"] });
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        typeof query.queryKey[0] === "string" && query.queryKey[0].startsWith("/api/meta"),
+    });
     if (collectionId !== undefined) {
       queryClient.invalidateQueries({ queryKey: ["/api/collections", collectionId] });
       queryClient.invalidateQueries({ queryKey: ["/api/collections", collectionId, "snippets"] });

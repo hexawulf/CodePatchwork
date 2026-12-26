@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
 import Layout from "@/components/Layout";
 import SnippetGrid from "@/components/SnippetGrid";
 import FilterBadges from "@/components/FilterBadges";
-import { useSnippets, type VisibilityFilter } from "@/hooks/useSnippets";
+import VisibilityTabs from "@/components/VisibilityTabs";
+import { useSnippets } from "@/hooks/useSnippets";
+import { libraryHref, metaQueryUrl, useLibraryView } from "@/hooks/useLibraryView";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Grid3X3, List, Filter, Star } from "lucide-react";
+import { Code2, Globe, Grid3X3, List, Filter, Lock, Plus, Star, Upload } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -36,12 +39,13 @@ export default function Home() {
     toggleLanguage,
     selectedTags,
     toggleTag,
-    favoritesOnly,
-    setFavoritesOnly,
-    visibility,
-    setVisibility,
     clearFilters,
+    openCreateEditor,
+    setImportExportOpen,
   } = useSnippetContext();
+  const { visibility, favoritesOnly } = useLibraryView();
+  const [, navigate] = useLocation();
+  const setFavoritesOnly = (v: boolean) => navigate(libraryHref(visibility, v));
   const { prefs } = usePreferences();
 
   const [viewMode, setViewMode] = useState<"grid" | "list">(prefs.defaultViewMode);
@@ -70,10 +74,11 @@ export default function Home() {
   }, []);
 
   const { data: meta } = useQuery<LibraryMeta>({
-    queryKey: ["/api/meta"],
+    queryKey: [metaQueryUrl(visibility)],
+    placeholderData: keepPreviousData,
   });
 
-  const { snippets, isLoading, isFetching, error } = useSnippets({
+  const { snippets, isLoading, isFetching, isPlaceholderData, error } = useSnippets({
     search: searchTerm,
     languages: selectedLanguages.length ? selectedLanguages : null,
     tags: selectedTags.length ? selectedTags : null,
@@ -83,40 +88,144 @@ export default function Home() {
 
   const sortedSnippets = useMemo(() => sortSnippets(snippets, sortOrder), [snippets, sortOrder]);
 
-  const heading = favoritesOnly
-    ? "Favorites"
-    : visibility === "public"
-      ? "Public Snippets"
-      : visibility === "private"
-        ? "Private Snippets"
-        : "Snippet Library";
+  const privateSnippets = useMemo(
+    () => sortedSnippets.filter((s) => !s.isPublic),
+    [sortedSnippets],
+  );
+  const publicSnippets = useMemo(
+    () => sortedSnippets.filter((s) => s.isPublic),
+    [sortedSnippets],
+  );
+  const grouped = visibility === "all" && privateSnippets.length > 0 && publicSnippets.length > 0;
+
+  const hasActiveFilters =
+    Boolean(searchTerm.trim()) ||
+    selectedLanguages.length > 0 ||
+    selectedTags.length > 0 ||
+    favoritesOnly;
+
+  const clearAllFilters = () => {
+    clearFilters();
+    navigate(libraryHref(visibility));
+  };
+
+  const subtitle =
+    visibility === "private"
+      ? "Only you can see these."
+      : visibility === "public"
+        ? "Anyone can find these in the public gallery."
+        : "Everything you have saved. Private snippets are visible only to you.";
+
+  const privateTotal = meta ? meta.counts.total - meta.counts.public : undefined;
+  const publicTotal = meta ? meta.counts.public : undefined;
+
+  const emptyState = (() => {
+    if (hasActiveFilters) {
+      return (
+        <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Code2 className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h3 className="mb-1 text-base font-semibold text-foreground">No matching snippets</h3>
+          <p className="mx-auto mb-5 max-w-sm text-sm text-muted-foreground">
+            Try removing a filter or changing your search.
+          </p>
+          <Button size="sm" variant="outline" onClick={clearAllFilters}>
+            Clear filters
+          </Button>
+        </div>
+      );
+    }
+
+    if (visibility === "private") {
+      return (
+        <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Lock className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h3 className="mb-1 text-base font-semibold text-foreground">No private snippets</h3>
+          <p className="mx-auto mb-5 max-w-sm text-sm text-muted-foreground">
+            New snippets start here. Only you can see them.
+          </p>
+          <Button size="sm" onClick={openCreateEditor} className="gap-1.5">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New Snippet
+          </Button>
+        </div>
+      );
+    }
+
+    if (visibility === "public") {
+      return (
+        <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Globe className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h3 className="mb-1 text-base font-semibold text-foreground">Nothing published yet</h3>
+          <p className="mx-auto mb-5 max-w-sm text-sm text-muted-foreground">
+            Publish a snippet to share it in the public gallery.
+          </p>
+          <Button size="sm" variant="outline" asChild>
+            <Link href={libraryHref("private")}>Show private snippets</Link>
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <Code2 className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h3 className="mb-1 text-base font-semibold text-foreground">Save your first snippet</h3>
+        <p className="mx-auto mb-5 max-w-sm text-sm text-muted-foreground">
+          It stays private until you publish it.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button size="sm" onClick={openCreateEditor} className="gap-1.5">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New Snippet
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setImportExportOpen(true)}
+            className="gap-1.5"
+          >
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            Import
+          </Button>
+        </div>
+      </div>
+    );
+  })();
 
   return (
     <Layout>
-      {/* Library Title & Compact Controls */}
-      <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">{heading}</h1>
-            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-              {sortedSnippets.length}
-            </span>
-            {isFetching && !isLoading && (
-              <span className="h-2 w-2 animate-pulse rounded-full bg-primary" title="Syncing" />
-            )}
-          </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Click any card to inspect full code, copy Markdown, or manage collections.
-          </p>
+      <div className="mb-4">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Your Snippets</h1>
+          {isFetching && !isLoading && (
+            <span className="h-2 w-2 animate-pulse rounded-full bg-primary" title="Syncing" />
+          )}
         </div>
+        <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <VisibilityTabs active={visibility} favoritesOnly={favoritesOnly} counts={meta?.counts} />
+
+        <div className="flex flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2">
           {/* Languages Filter */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-1.5 bg-card">
-                <Filter className="h-3.5 w-3.5 text-muted-foreground" />
-                Languages
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5 bg-card px-2.5 sm:px-3"
+              >
+                <Filter className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">Languages</span>
                 {selectedLanguages.length > 0 && (
                   <Badge variant="secondary" className="ml-0.5 rounded-full px-1.5 py-0 text-[11px]">
                     {selectedLanguages.length}
@@ -149,7 +258,11 @@ export default function Home() {
           {/* Tags Filter */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-1.5 bg-card">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5 bg-card px-2.5 sm:px-3"
+              >
                 Tags
                 {selectedTags.length > 0 && (
                   <Badge variant="secondary" className="ml-0.5 rounded-full px-1.5 py-0 text-[11px]">
@@ -180,18 +293,6 @@ export default function Home() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Visibility Filter */}
-          <Select value={visibility} onValueChange={(v) => setVisibility(v as VisibilityFilter)}>
-            <SelectTrigger aria-label="Filter by visibility" className="h-9 w-[125px] bg-card text-xs">
-              <SelectValue placeholder="Visibility" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Visibility</SelectItem>
-              <SelectItem value="public">Public Only</SelectItem>
-              <SelectItem value="private">Private Only</SelectItem>
-            </SelectContent>
-          </Select>
-
           {/* Favorites toggle */}
           <Button
             variant={favoritesOnly ? "default" : "outline"}
@@ -199,15 +300,22 @@ export default function Home() {
             onClick={() => setFavoritesOnly(!favoritesOnly)}
             aria-label="Favorites only"
             aria-pressed={favoritesOnly}
-            className="h-9 gap-1.5"
+            className="h-9 shrink-0 gap-1.5 px-2.5 sm:px-3"
           >
-            <Star className="h-3.5 w-3.5" fill={favoritesOnly ? "currentColor" : "none"} />
+            <Star
+              className="h-3.5 w-3.5"
+              fill={favoritesOnly ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
             <span className="hidden sm:inline">Favorites</span>
           </Button>
 
           {/* Sort */}
           <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrder)}>
-            <SelectTrigger aria-label="Sort snippets" className="h-9 w-[155px] bg-card text-xs">
+            <SelectTrigger
+              aria-label="Sort snippets"
+              className="h-9 min-w-0 flex-1 bg-card text-xs sm:w-[155px] sm:flex-none"
+            >
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
@@ -219,8 +327,8 @@ export default function Home() {
             </SelectContent>
           </Select>
 
-          {/* Grid / List Toggle */}
-          <div className="inline-flex rounded-lg border border-border bg-card p-0.5">
+          {/* Grid / List Toggle (hidden on phones where grid and list are identical single-column) */}
+          <div className="hidden rounded-lg border border-border bg-card p-0.5 sm:inline-flex">
             <button
               type="button"
               onClick={() => setViewMode("grid")}
@@ -257,22 +365,53 @@ export default function Home() {
         languages={selectedLanguages}
         tags={selectedTags}
         favoritesOnly={favoritesOnly}
-        visibility={visibility}
         onClearSearch={() => setSearchTerm("")}
         onRemoveLanguage={toggleLanguage}
         onRemoveTag={toggleTag}
         onRemoveFavorites={() => setFavoritesOnly(false)}
-        onClearVisibility={() => setVisibility("all")}
-        onClearAll={clearFilters}
+        onClearAll={clearAllFilters}
         className="mb-5"
       />
 
-      <SnippetGrid
-        snippets={sortedSnippets}
-        isLoading={isLoading}
-        error={error}
-        viewMode={viewMode}
-      />
+      {grouped ? (
+        <div className="space-y-8">
+          {(
+            [
+              ["private", "Private", "Only you", Lock, privateSnippets, privateTotal],
+              ["public", "Public", "Visible to everyone", Globe, publicSnippets, publicTotal],
+            ] as const
+          ).map(([id, label, hint, Icon, list, total]) => (
+            <section key={id} aria-labelledby={`group-${id}`}>
+              <div className="mb-3 flex items-center gap-2 border-b border-border pb-2">
+                <Icon
+                  className={
+                    id === "public"
+                      ? "h-4 w-4 text-emerald-700 dark:text-emerald-400"
+                      : "h-4 w-4 text-muted-foreground"
+                  }
+                  aria-hidden="true"
+                />
+                <h2 id={`group-${id}`} className="text-sm font-semibold text-foreground">
+                  {label}
+                </h2>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+                  {hasActiveFilters && total !== undefined ? `${list.length} of ${total}` : list.length}
+                </span>
+                <span className="text-xs text-muted-foreground">{hint}</span>
+              </div>
+              <SnippetGrid snippets={list} isLoading={false} error={null} viewMode={viewMode} />
+            </section>
+          ))}
+        </div>
+      ) : (
+        <SnippetGrid
+          snippets={sortedSnippets}
+          isLoading={isLoading || (isPlaceholderData && sortedSnippets.length === 0)}
+          error={error}
+          viewMode={viewMode}
+          emptyState={emptyState}
+        />
+      )}
     </Layout>
   );
 }

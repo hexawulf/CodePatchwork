@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
 import type { InsertSnippet } from "@shared/schema";
 import type { SnippetView as Snippet } from "@shared/types";
-import type { VisibilityFilter } from "@/hooks/useSnippets";
 import { useToast } from "@/hooks/use-toast";
 import { DEMO_READ_ONLY_MESSAGE, isDemoMode } from "@/demo/demoMode";
 
@@ -17,10 +16,6 @@ interface SnippetContextType {
   selectedTags: string[];
   toggleTag: (tag: string) => void;
   setSelectedTags: (tags: string[]) => void;
-  favoritesOnly: boolean;
-  setFavoritesOnly: (val: boolean) => void;
-  visibility: VisibilityFilter;
-  setVisibility: (val: VisibilityFilter) => void;
   clearFilters: () => void;
 
   // Global UI overlays (single instances, zero per-card modal overhead)
@@ -64,8 +59,6 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [visibility, setVisibility] = useState<VisibilityFilter>("all");
 
   const [inspectedSnippet, setInspectedSnippet] = useState<Snippet | null>(null);
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null>(null);
@@ -93,8 +86,6 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     setSearchTerm("");
     setSelectedLanguages([]);
     setSelectedTags([]);
-    setFavoritesOnly(false);
-    setVisibility("all");
   }, []);
 
   const patchCachedSnippets = useCallback(
@@ -290,10 +281,6 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         selectedTags,
         toggleTag,
         setSelectedTags,
-        favoritesOnly,
-        setFavoritesOnly,
-        visibility,
-        setVisibility,
         clearFilters,
         inspectedSnippet,
         openInspector: setInspectedSnippet,
