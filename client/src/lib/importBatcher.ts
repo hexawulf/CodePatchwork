@@ -43,6 +43,7 @@ export interface BatchedImportOutcome {
   remaining: CleanImportItem[];
   stoppedError: string | null;
   statusCode: number | null;
+  /** The app did not answer for the failed batch, so it may already be saved. */
   noResponse: boolean;
 }
 
@@ -153,6 +154,14 @@ function getHttpStatus(err: unknown): number | null {
 }
 
 /**
+ * True when no answer came from the app itself: the connection dropped, or a proxy
+ * answered for it (408, 502 and up, such as 504 or Cloudflare's 52x).
+ */
+function isUnconfirmed(status: number | null): boolean {
+  return status === null || status === 408 || status > 501;
+}
+
+/**
  * Send import batches sequentially with progress reporting.
  * Stops immediately on the first HTTP error (e.g. 429/500) or network failure,
  * returning how many items were saved and the exact unsent remainder for retry.
@@ -184,8 +193,11 @@ export async function runBatchedImport(
       onProgress?.({ processed, total, saved: savedCount });
     } catch (err: unknown) {
       const statusCode = getHttpStatus(err);
-      const noResponse = statusCode === null;
-      const stoppedError = err instanceof Error ? err.message : "Failed to import snippets";
+      const noResponse = isUnconfirmed(statusCode);
+      const message = err instanceof Error ? err.message : "Failed to import snippets";
+      // A proxy error is an HTML page; show its status instead.
+      const stoppedError =
+        noResponse && statusCode !== null ? `The server did not answer (HTTP ${statusCode}).` : message;
       const remaining = batches.slice(i).flat();
       return {
         savedCount,

@@ -228,6 +228,8 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
+    // Closing unmounts the dialog and would lose the unsent snippets of a running import.
+    if (!nextOpen && isLoading) return;
     if (!nextOpen) {
       setImportData("");
       setDragging(false);
@@ -410,7 +412,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                 {partialFailure && (
                   <div
                     role="alert"
-                    className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                    className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive dark:text-red-300"
                   >
                     <div className="flex items-start gap-2">
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -422,12 +424,12 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                         <p>{partialFailure.errorMessage}</p>
                         {partialFailure.noResponse && (
                           <p className="font-medium">
-                            The interrupted batch failed without a server response and may or may not have
-                            been saved.
+                            The interrupted batch may or may not have been saved. Check your library before
+                            you retry, or you may get duplicates.
                           </p>
                         )}
                         <p>
-                          {partialFailure.remainingCount} unsent{" "}
+                          {partialFailure.remainingCount} {partialFailure.noResponse ? "unconfirmed" : "unsent"}{" "}
                           {partialFailure.remainingCount === 1 ? "snippet remains" : "snippets remain"} ready
                           to retry.
                         </p>
@@ -439,7 +441,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
                 {shownError && !partialFailure && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive"
+                    className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive dark:text-red-300"
                   >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>{shownError}</span>
@@ -461,7 +463,7 @@ export default function ImportExportDialog({ open, onOpenChange }: ImportExportD
             {error && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive"
+                className="flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-xs text-destructive dark:text-red-300"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{error}</span>

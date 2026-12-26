@@ -22,7 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Isolated dev-only Vite middleware into `server/viteDev.ts` using runtime `await import("vite")` and `loadConfigFromFile`, moving production static serving into `server/static.ts` so `dist/index.js` runs cleanly under `npm ci --omit=dev`.
-- Batched JSON snippet imports on the client (`client/src/lib/importBatcher.ts`, `ImportExportDialog.tsx`) to at most 100 snippets and 900 KB UTF-8 JSON per request with live progress, oversized-item reporting by title, and resumable retry of unsent items on failure or rate limit without changing server body or batch limits.
+- Batched JSON snippet imports on the client (`client/src/lib/importBatcher.ts`, `ImportExportDialog.tsx`) to at most 100 snippets and 900 KB UTF-8 JSON per request with live progress, oversized-item reporting by title, and resumable retry of unsent items on failure or rate limit without changing server body or batch limits. The dialog stays open while an import runs, and it warns before a retry when a proxy or a dropped connection leaves a batch unconfirmed.
+- Shift+Tab now leaves the code field of the snippet dialog, which used to trap keyboard focus.
 
 ## [3.1.1] — 2026-12-06
 

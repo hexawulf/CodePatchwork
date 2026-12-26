@@ -241,6 +241,23 @@ describe("runBatchedImport", () => {
     expect(firstAttempt.savedCount + secondAttempt.savedCount).toBe(250);
   });
 
+  it.each([
+    [408, true],
+    [502, true],
+    [504, true],
+    [524, true],
+    [413, false],
+    [500, false],
+  ])("HTTP %i on a batch: unconfirmed = %s", async (status, unconfirmed) => {
+    const { batches } = buildImportBatches([makeItem(0)]);
+    const outcome = await runBatchedImport(batches, async () => {
+      throw new ApiError(status, `${status}: <html>proxy page</html>`);
+    });
+    expect(outcome.noResponse).toBe(unconfirmed);
+    expect(outcome.remaining).toHaveLength(1);
+    expect(outcome.stoppedError?.includes("<html>")).toBe(!unconfirmed);
+  });
+
   it("marks network failures without an HTTP response as ambiguous (noResponse: true)", async () => {
     const items = Array.from({ length: 150 }, (_, i) => makeItem(i));
     const { batches } = buildImportBatches(items);
