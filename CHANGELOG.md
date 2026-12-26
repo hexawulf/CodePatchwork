@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Signed-in **Public gallery** at `/explore` (and `/demo/explore`, redirecting to `/` when signed out) sharing the gallery filter bar and grid with the signed-out home page, with a **Yours** badge on owned cards, **Save a copy** (creating a private copy with the same title and a **View** toast action) for others' cards, a **Hide mine** switch, and automatic filter clearing when switching between Your Snippets and the gallery.
+
 ### Security
 - Clear the TanStack Query cache, abort in-flight queries, dismiss active toasts, and remount user-scoped providers whenever the signed-in account changes (sign-out, sign-in, or cross-tab account switch), preventing a previous user's cached or late-arriving private snippets from appearing in the next session while preserving open editor drafts across same-user token refreshes.
 - Redact owner-only `isFavorite` flags from public/shared snippet responses for non-owners, report `favorites: 0` on signed-out `/api/meta`, and set `Cache-Control: private, no-cache` on authenticated responses to `/api/public/snippets`, `/api/public/snippets/:id`, and `/api/meta`.

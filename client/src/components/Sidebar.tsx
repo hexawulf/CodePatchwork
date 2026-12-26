@@ -43,6 +43,7 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
 
   const { visibility, favoritesOnly } = useLibraryView();
   const isLibrary = location === "/";
+  const isExplore = location === "/explore";
   const metaUrl = isLibrary ? metaQueryUrl(visibility) : "/api/meta";
   const { data: meta } = useQuery<LibraryMeta>({
     queryKey: [metaUrl],
@@ -180,8 +181,8 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
           </ul>
         </div>
 
-        {/* Languages with counts */}
-        {meta && meta.languages.length > 0 && (
+        {/* Languages with counts (hidden on /explore where lists describe the user's own snippets) */}
+        {!isExplore && meta && meta.languages.length > 0 && (
           <div>
             <div className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Languages
@@ -220,8 +221,8 @@ export default function Sidebar({ className, onClose }: SidebarProps) {
           </div>
         )}
 
-        {/* Tags with counts */}
-        {meta && meta.tags.length > 0 && (
+        {/* Tags with counts (hidden on /explore) */}
+        {!isExplore && meta && meta.tags.length > 0 && (
           <div>
             <div className="mb-2 flex items-center justify-between px-2.5">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
