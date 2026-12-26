@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Delete account** in Settings → Account removes the profile, snippets, collections and comments at once, after a new Google sign-in (`DELETE /api/auth/me`).
+- The owner of a snippet can delete comments of others on it. Comments have a delete button, and those by the owner of the snippet carry a **Snippet owner** badge.
+
+### Security
+- Disabled, deleted and signed-out-everywhere Firebase accounts lose access within a minute instead of an hour.
+- The Content Security Policy no longer allows inline scripts, `www.gstatic.com`, `*.firebaseio.com` or `*.firebaseapp.com`. `CSP_RELAXED=on` restores the old policy without a rebuild.
+- If the account cannot be loaded, the page says so and offers **Try again** and **Sign out**. It used to look signed out while the sign-in was still active.
+- Page loads no longer use up the sign-in limit, so people behind one address cannot lock each other out. Only failed sign-ins count (200 per 15 minutes).
+- Database and Firebase faults during sign-in are answered with 503 instead of 401. `/login` opens the Google window once instead of in a loop.
+- Rate limits and the request log now run before the request body is read. The database lookup behind share pages is limited, and `/api/health` asks the database at most every 2 seconds.
+- Sign-ins, failed sign-ins, deletions, imports and visibility changes are logged with a hash of the account. Errors are logged with their class and code, never with user data. The log is limited to 50 MB.
+- Display names in comments are limited to 80 characters and lose control and text-direction characters.
+- The development server answers only for localhost and IP addresses, never serves service-account files, and starts only with `NODE_ENV=development`. A refused request or a syntax error no longer stops it.
+- Release tags must be signed with the maintainer's key, the release job uses no dependency cache, and the SBOM lists all production packages (39 were missing). CI and the documented build run no dependency install scripts. Dependabot waits 7 days before it proposes a version.
+- gitleaks finds passwords in connection URLs, and `.gitignore` covers service-account files, keys and dumps.
+
+### Fixed
+- A NUL character in a text is answered with 400 instead of 500.
+
 ## [3.3.1] — 2026-12-26
 
 ### Security
