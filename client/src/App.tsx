@@ -103,11 +103,13 @@ export default function App() {
     return <PageLoader />;
   }
 
+  const sessionKey = user?.id ?? "anonymous";
+
   return (
     <ThemeProvider>
       <PreferencesProvider>
-        <SnippetProvider>
-          <CollectionProvider>
+        <SnippetProvider key={sessionKey}>
+          <CollectionProvider key={sessionKey}>
             <TooltipProvider>
               {user ? <AuthenticatedRouter /> : <PublicRouter />}
               <Toaster />
