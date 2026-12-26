@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # author: 0xWulf
-# description: Verify a CodePatchwork release tag (strict vX.Y.Z, ancestor of origin/main, package.json match, non-empty CHANGELOG section)
+# description: Verify a CodePatchwork release tag (strict vX.Y.Z, signed by the maintainer, ancestor of origin/main, package.json match, non-empty CHANGELOG section)
 # date modified: 2026-12-26
 
 set -euo pipefail
@@ -22,6 +22,21 @@ VERSION="${TAG#v}"
 
 if ! TAG_COMMIT="$(git rev-parse --verify "${TAG}^{commit}" 2>/dev/null)"; then
   echo "ERROR: Tag '${TAG}' does not resolve to a commit." >&2
+  exit 1
+fi
+
+# The primary key fingerprint that release tags must be signed with. The public key has to be in the
+# keyring (release.yml imports it from GitHub). The override exists for tests with a throwaway key.
+RELEASE_KEY="${RELEASE_KEY_FINGERPRINT:-B8BE507F702AE38055C7412EBF5861E572B765CA}"
+
+if [ "$(git cat-file -t "refs/tags/${TAG}")" != "tag" ]; then
+  echo "ERROR: Tag '${TAG}' is not a signed annotated tag." >&2
+  exit 1
+fi
+SIGNATURE="$(git verify-tag --raw "refs/tags/${TAG}" 2>&1 || true)"
+SIGNED_BY="$(printf '%s\n' "$SIGNATURE" | awk '$2 == "GOODSIG" { good = 1 } $2 == "VALIDSIG" { key = $NF } END { if (good) print key }')"
+if [ "$SIGNED_BY" != "$RELEASE_KEY" ]; then
+  echo "ERROR: Tag '${TAG}' has no valid signature of the release key ${RELEASE_KEY}." >&2
   exit 1
 fi
 
@@ -80,4 +95,4 @@ if [ -n "$NOTES_OUT" ]; then
   printf '%s\n' "$NOTES" > "$NOTES_OUT"
 fi
 
-echo "verify-release: PASS (${TAG} @ ${TAG_COMMIT}, package.json=${PKG_VERSION}, CHANGELOG section non-empty)"
+echo "verify-release: PASS (${TAG} @ ${TAG_COMMIT}, signed by ${RELEASE_KEY}, package.json=${PKG_VERSION}, CHANGELOG section non-empty)"

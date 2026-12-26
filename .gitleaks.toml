@@ -1,0 +1,21 @@
+# The default gitleaks rules plus one that they lack: a password inside a connection URL.
+title = "CodePatchwork"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "url-credentials"
+description = "Password in a connection URL (scheme://user:password@host)"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|https?|ftps?|smtps?)://[^\s:/@"'`<>]+:([^\s/@"'`<>]+)@[^\s"'`<>]+'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules.allowlists]]
+description = "Placeholders in the docs, shell variables, and the throwaway databases of CI and the tests"
+regexTarget = "secret"
+regexes = [
+  '''^(?:password|pass|pw|invalid|secret)$''',
+  '''^cp_test_password$''',
+  '''^\$\{?\w+\}?$''',
+]
