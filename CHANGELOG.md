@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.2.0] — 2026-12-26
+
+### Added
+- `/llms.txt`, a short plain-text guide to the site for AI search and agents (#53).
+
 ### Changed
+- Updated 30 dependencies within their minor and patch ranges, including `firebase-admin` 14.7, Vite 8.4.4 and TypeScript 5.9.3 (#58), and esbuild to 0.28 (#51). Removed two unused storage methods (#54).
 - Added MIT `LICENSE`, declared `"engines": { "node": ">=24.12" }`, updated Node/React/ESLint versions in `README.md` and `AGENTS.md`, moved API reference and lean `--omit=dev` deployment steps to `docs/DEVELOPMENT.md` (keeping `README.md` under 160 lines), and removed the superseded `INTEGRATION_TESTS.md` outline now covered by `e2e/signed-in.spec.ts` and `e2e/smoke.spec.ts`.
 
 ### Security
