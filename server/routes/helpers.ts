@@ -83,10 +83,15 @@ export function canViewSnippet(snippet: Snippet, user: User | undefined): boolea
   return snippet.isPublic === true || (!!user && snippet.userId === user.id);
 }
 
-/** Drop the owner's UID from a snippet and tell the caller whether it is theirs. */
+/** Drop the owner's UID from a snippet, mark ownership, and hide favorites from non-owners. */
 export function toSnippetView(snippet: Snippet, viewerId?: string): SnippetView {
   const { userId, ...rest } = snippet;
-  return { ...rest, isOwner: viewerId !== undefined && userId === viewerId };
+  const isOwner = viewerId !== undefined && userId === viewerId;
+  return {
+    ...rest,
+    isFavorite: isOwner ? rest.isFavorite === true : false,
+    isOwner,
+  };
 }
 
 export function toUserView(user: User): UserView {

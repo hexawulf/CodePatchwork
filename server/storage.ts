@@ -46,7 +46,7 @@ export interface IStorage {
 
   getLanguages(userId?: string): Promise<string[]>;
   getTags(userId?: string): Promise<string[]>;
-  getMeta(userId?: string): Promise<LibraryMeta>;
+  getMeta(userId?: string, visibility?: "private" | "public"): Promise<LibraryMeta>;
 
   getCollections(userId?: string): Promise<CollectionWithCount[]>;
   getCollection(id: number): Promise<Collection | undefined>;
@@ -143,8 +143,10 @@ export class DatabaseStorage implements IStorage {
       conditions.push(eq(snippets.isFavorite, true));
     }
 
-    if (filters?.isPublic !== undefined) {
-      conditions.push(eq(snippets.isPublic, filters.isPublic));
+    if (filters?.isPublic === true) {
+      conditions.push(eq(snippets.isPublic, true));
+    } else if (filters?.isPublic === false) {
+      conditions.push(sql`${snippets.isPublic} IS NOT TRUE`);
     }
 
     const base = db.select().from(snippets);
@@ -270,7 +272,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   /** Aggregated counts for the sidebar & filter bar. */
-  async getMeta(userId?: string): Promise<LibraryMeta> {
+  async getMeta(userId?: string, visibility?: "private" | "public"): Promise<LibraryMeta> {
     const scope = userId ? eq(snippets.userId, userId) : eq(snippets.isPublic, true);
 
     const rows = await db
@@ -289,6 +291,16 @@ export class DatabaseStorage implements IStorage {
     let publicCount = 0;
 
     for (const row of rows) {
+      const isPub = row.isPublic === true;
+      if (userId && row.isFavorite) favorites++;
+      if (isPub) publicCount++;
+
+      const includeFacet =
+        !userId ||
+        visibility === undefined ||
+        (visibility === "public" ? isPub : !isPub);
+      if (!includeFacet) continue;
+
       if (row.language) {
         langCounts.set(row.language, (langCounts.get(row.language) ?? 0) + 1);
       }
@@ -297,8 +309,6 @@ export class DatabaseStorage implements IStorage {
           if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
         }
       }
-      if (row.isFavorite) favorites++;
-      if (row.isPublic) publicCount++;
     }
 
     let collectionCount = 0;

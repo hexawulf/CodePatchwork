@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 - Clear the TanStack Query cache, abort in-flight queries, dismiss active toasts, and remount user-scoped providers whenever the signed-in account changes (sign-out, sign-in, or cross-tab account switch), preventing a previous user's cached or late-arriving private snippets from appearing in the next session while preserving open editor drafts across same-user token refreshes.
+- Redact owner-only `isFavorite` flags from public/shared snippet responses for non-owners, report `favorites: 0` on signed-out `/api/meta`, and set `Cache-Control: private, no-cache` on authenticated responses to `/api/public/snippets`, `/api/public/snippets/:id`, and `/api/meta`.
+
+### Changed
+- Attached `optionalAuthMiddleware` to `GET /api/public/snippets` and `GET /api/public/snippets/:id` so signed-in viewers receive accurate `isOwner` flags.
+- Updated `GET /api/snippets?visibility=private` to match `ispublic IS NOT TRUE` (aligning NULL rows with private counts) and added signed-in `GET /api/meta?visibility=private|public` facet scoping while preserving full-library counts.
 
 ## [3.2.0] — 2026-12-26
 
