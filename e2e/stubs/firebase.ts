@@ -119,3 +119,18 @@ export const auth: StubAuth = {
 };
 
 export const googleProvider = { providerId: "google.com" };
+
+if (typeof window !== "undefined") {
+  window.addEventListener("e2e:token-refresh", () => {
+    if (!auth.currentUser) return;
+    const refreshed = createStubUser(auth.currentUser.uid);
+    auth.currentUser = refreshed;
+    for (const listener of [...listeners]) {
+      listener(refreshed);
+    }
+  });
+  window.addEventListener("e2e:switch-user", (event) => {
+    const uid = (event as CustomEvent<string | null>).detail;
+    auth._setUser(uid ? createStubUser(uid) : null);
+  });
+}

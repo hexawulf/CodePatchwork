@@ -1,12 +1,12 @@
 # CodePatchwork
 
-> CodePatchwork is a keyboard-first code snippet library: store, tag, filter and search code snippets with syntax highlighting, group them in collections, and share them through public links with a plain-text raw endpoint.
+> CodePatchwork is a keyboard-first code snippet library: store, tag, filter and search your private and public code snippets with syntax highlighting, browse the public gallery, group snippets in collections, and share them through public links with a plain-text raw endpoint.
 
-You sign in with Google to keep your own library. Without an account, the read-only demo opens the full library on sample data in the browser and makes no API calls. Built with React, TypeScript, Express and PostgreSQL.
+You sign in with Google to manage Your Snippets (separated into private and public tabs) and browse the Public gallery at `/explore`. Without an account, the read-only demo opens the full library and gallery on sample data in the browser and makes no API calls. Built with React, TypeScript, Express and PostgreSQL.
 
 ## Docs
-- [Home](https://codepatchwork.com/): the app (Google sign-in)
-- [Demo](https://codepatchwork.com/demo): read-only library on sample data, no sign-in
+- [Home](https://codepatchwork.com/): public gallery (signed out) and Your Snippets (signed in)
+- [Demo](https://codepatchwork.com/demo): read-only library and gallery on sample data, no sign-in
 
 ## Source
 - [CodePatchwork on GitHub](https://github.com/hexawulf/CodePatchwork): source code and releases

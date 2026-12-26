@@ -92,6 +92,7 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     const pubToggled = await storage.toggleSnippetPublic(priv.id);
     expect(pubToggled.isPublic).toBe(true);
     await storage.toggleSnippetPublic(priv.id);
+    expect((await storage.toggleSnippetPublic(priv.id, false)).isPublic).toBe(false);
 
     // 3. Multi-tag filter, wildcard search escaping, languages & tags listing
     const multiTagged = await storage.getSnippets({
@@ -196,5 +197,75 @@ describe.skipIf(!HAS_TEST_DB)("DatabaseStorage (real PostgreSQL integration)", (
     await storage.deleteCollection(col.id);
     expect(await storage.getCollection(col.id)).toBeUndefined();
     expect(await storage.getSnippetCollectionIds(priv.id, uid)).toEqual([]);
+  });
+
+  it("WP2: treats NULL ispublic rows as private so list and meta counts agree, scopes meta facets, and zeroes signed-out favorites", async () => {
+    await storage.upsertUser({
+      id: uid,
+      email: `${uid}@example.test`,
+      displayName: "Integration Tester",
+      photoURL: null,
+    });
+
+    const pubFav = await storage.createSnippet({
+      title: "WP2 Public Favorite",
+      code: "print('pub')",
+      language: "go",
+      tags: ["wp2-pub"],
+      userId: uid,
+      isPublic: true,
+      isFavorite: true,
+    });
+    const explicitPriv = await storage.createSnippet({
+      title: "WP2 Explicit Private",
+      code: "print('priv')",
+      language: "python",
+      tags: ["wp2-priv"],
+      userId: uid,
+      isPublic: false,
+      isFavorite: false,
+    });
+    // Insert a row with ispublic = NULL directly to simulate legacy NULL data
+    const nullInsert = await pool.query<{ id: number }>(
+      `INSERT INTO snippets (title, code, language, tags, userid, ispublic, isfavorite)
+       VALUES ($1, $2, $3, $4, $5, NULL, false)
+       RETURNING id`,
+      ["WP2 Null IsPublic", "echo null", "ruby", ["wp2-null"], uid],
+    );
+    const nullId = nullInsert.rows[0].id;
+
+    try {
+      const privList = await storage.getSnippets({ userId: uid, isPublic: false });
+      const pubList = await storage.getSnippets({ userId: uid, isPublic: true });
+      const allMeta = await storage.getMeta(uid);
+      const privMeta = await storage.getMeta(uid, "private");
+      const pubMeta = await storage.getMeta(uid, "public");
+      const anonMeta = await storage.getMeta();
+
+      // Private list must include BOTH explicit false and NULL, matching (total - public)
+      expect(privList.map((s) => s.id)).toContain(explicitPriv.id);
+      expect(privList.map((s) => s.id)).toContain(nullId);
+      expect(privList.map((s) => s.id)).not.toContain(pubFav.id);
+      expect(privList.length).toBe(allMeta.counts.total - allMeta.counts.public);
+      expect(pubList.map((s) => s.id)).toEqual([pubFav.id]);
+
+      // Scoped /api/meta narrows languages & tags only; counts stay full user totals
+      expect(privMeta.languages.map((l: { name: string }) => l.name)).toContain("ruby");
+      expect(privMeta.languages.map((l: { name: string }) => l.name)).not.toContain("go");
+      expect(privMeta.tags.map((t: { name: string }) => t.name)).toContain("wp2-null");
+      expect(privMeta.tags.map((t: { name: string }) => t.name)).not.toContain("wp2-pub");
+      expect(privMeta.counts).toEqual(allMeta.counts);
+
+      expect(pubMeta.languages.map((l: { name: string }) => l.name)).toEqual(["go"]);
+      expect(pubMeta.tags.map((t: { name: string }) => t.name)).toEqual(["wp2-pub"]);
+      expect(pubMeta.counts).toEqual(allMeta.counts);
+
+      // Signed-out /api/meta must NEVER expose owner favorites
+      expect(anonMeta.counts.favorites).toBe(0);
+    } finally {
+      await storage.deleteSnippet(pubFav.id);
+      await storage.deleteSnippet(explicitPriv.id);
+      await storage.deleteSnippet(nullId);
+    }
   });
 });

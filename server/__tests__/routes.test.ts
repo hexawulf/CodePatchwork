@@ -90,9 +90,9 @@ vi.mock("../storage", () => {
       state.snippets.set(id, { ...state.snippets.get(id), shareId });
       return shareId;
     },
-    toggleSnippetPublic: async (id: number) => {
+    toggleSnippetPublic: async (id: number, target?: boolean) => {
       const cur = state.snippets.get(id);
-      const isPublic = !cur.isPublic;
+      const isPublic = target ?? !cur.isPublic;
       const row = { ...cur, isPublic, shareId: isPublic && !cur.shareId ? `share-${id}` : cur.shareId };
       state.snippets.set(id, row);
       return row;
@@ -101,13 +101,19 @@ vi.mock("../storage", () => {
       [...new Set([...state.snippets.values()].filter((s) => visible(s, userId)).map((s) => s.language))].sort(),
     getTags: async (userId?: string) =>
       [...new Set([...state.snippets.values()].filter((s) => visible(s, userId)).flatMap((s) => s.tags ?? []))].sort(),
-    getMeta: async (userId?: string) => {
+    getMeta: async (userId?: string, visibility?: "private" | "public") => {
       const rows = [...state.snippets.values()].filter((s) =>
         userId ? s.userId === userId : s.isPublic === true,
       );
+      const facetRows =
+        userId && visibility === "public"
+          ? rows.filter((r) => r.isPublic === true)
+          : userId && visibility === "private"
+            ? rows.filter((r) => r.isPublic !== true)
+            : rows;
       const langMap = new Map<string, number>();
       const tagMap = new Map<string, number>();
-      for (const r of rows) {
+      for (const r of facetRows) {
         langMap.set(r.language, (langMap.get(r.language) ?? 0) + 1);
         for (const t of r.tags ?? []) tagMap.set(t, (tagMap.get(t) ?? 0) + 1);
       }
@@ -116,8 +122,8 @@ vi.mock("../storage", () => {
         tags: [...tagMap.entries()].map(([name, count]) => ({ name, count })),
         counts: {
           total: rows.length,
-          favorites: rows.filter((r) => r.isFavorite).length,
-          public: rows.filter((r) => r.isPublic).length,
+          favorites: userId ? rows.filter((r) => r.isFavorite).length : 0,
+          public: rows.filter((r) => r.isPublic === true).length,
           collections: userId ? [...state.collections.values()].filter((c) => c.userId === userId).length : 0,
         },
       };
@@ -526,6 +532,18 @@ describe("snippet CRUD, import, favorite, share, raw, meta, and visibility", () 
     expect(pub.body.isPublic).toBe(true);
   });
 
+  it("publish with isPublic sets that visibility however often it is sent, and rejects other types", async () => {
+    const app = await makeApp();
+    for (const isPublic of [false, false, true, true, false]) {
+      const res = await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic });
+      expect(res.status).toBe(200);
+      expect(res.body.isPublic).toBe(isPublic);
+    }
+    expect((await request(app).post("/api/snippets/1/publish").set(ALICE).send({ isPublic: "yes" })).status).toBe(400);
+    expect((await request(app).post("/api/snippets/1/publish").set(BOB).send({ isPublic: true })).status).toBe(403);
+    expect(state.snippets.get(1).isPublic).toBe(false);
+  });
+
   it("GET /api/shared/:shareId and /raw enforce visibility and return text/plain", async () => {
     const app = await makeApp();
     expect((await request(app).get("/api/shared/pub-share")).status).toBe(200);
@@ -772,5 +790,134 @@ describe("GET /api/health", () => {
     expect(res.body).toMatchObject({ status: "unhealthy", database: "disconnected" });
     expect(res.body).not.toHaveProperty("error");
     expect(JSON.stringify(res.body)).not.toMatch(/ECONNREFUSED|5432|password|codepatchwork/);
+  });
+});
+
+describe("WP2: public viewer ownership, private favorites redaction, and scoped /api/meta", () => {
+  beforeEach(() => {
+    // Give Alice's public snippet isFavorite: true so we can prove non-owners never see it
+    state.snippets.set(2, {
+      ...state.snippets.get(2),
+      isFavorite: true,
+    });
+  });
+
+  it("GET /api/public/snippets and /:id mark owner with Cache-Control: private, no-cache and redact favorites for others", async () => {
+    const app = await makeApp();
+
+    // Owner (Alice) sees isOwner: true and her own isFavorite: true, with Cache-Control: private, no-cache
+    const ownerList = await request(app).get("/api/public/snippets").set(ALICE);
+    expect(ownerList.status).toBe(200);
+    expect(ownerList.headers["cache-control"]).toBe("private, no-cache");
+    expect(ownerList.body).toHaveLength(1);
+    expect(ownerList.body[0].isOwner).toBe(true);
+    expect(ownerList.body[0].isFavorite).toBe(true);
+    expect(ownerList.body[0]).not.toHaveProperty("userId");
+
+    const ownerItem = await request(app).get("/api/public/snippets/2").set(ALICE);
+    expect(ownerItem.status).toBe(200);
+    expect(ownerItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(ownerItem.body.isOwner).toBe(true);
+    expect(ownerItem.body.isFavorite).toBe(true);
+    expect(ownerItem.body).not.toHaveProperty("userId");
+
+    // Another signed-in user (Bob) sees isOwner: false and isFavorite: false, with Cache-Control: private, no-cache
+    const bobList = await request(app).get("/api/public/snippets").set(BOB);
+    expect(bobList.status).toBe(200);
+    expect(bobList.headers["cache-control"]).toBe("private, no-cache");
+    expect(bobList.body[0].isOwner).toBe(false);
+    expect(bobList.body[0].isFavorite).toBe(false);
+    expect(bobList.body[0]).not.toHaveProperty("userId");
+
+    const bobItem = await request(app).get("/api/public/snippets/2").set(BOB);
+    expect(bobItem.status).toBe(200);
+    expect(bobItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(bobItem.body.isOwner).toBe(false);
+    expect(bobItem.body.isFavorite).toBe(false);
+
+    // Anonymous and bad-token callers still get 200 with isOwner: false and isFavorite: false
+    const anonList = await request(app).get("/api/public/snippets");
+    expect(anonList.status).toBe(200);
+    expect(anonList.body[0].isOwner).toBe(false);
+    expect(anonList.body[0].isFavorite).toBe(false);
+
+    const badTokList = await request(app)
+      .get("/api/public/snippets")
+      .set({ Authorization: "Bearer garbage-token" });
+    expect(badTokList.status).toBe(200);
+    expect(badTokList.headers["cache-control"]).toBe("private, no-cache");
+    expect(badTokList.body[0].isOwner).toBe(false);
+    expect(badTokList.body[0].isFavorite).toBe(false);
+
+    const badTokItem = await request(app)
+      .get("/api/public/snippets/2")
+      .set({ Authorization: "Bearer garbage-token" });
+    expect(badTokItem.status).toBe(200);
+    expect(badTokItem.headers["cache-control"]).toBe("private, no-cache");
+    expect(badTokItem.body.isOwner).toBe(false);
+    expect(badTokItem.body.isFavorite).toBe(false);
+
+    // Shared endpoint and /api/snippets/:id also redact isFavorite for non-owners
+    const shared = await request(app).get("/api/shared/pub-share");
+    expect(shared.status).toBe(200);
+    expect(shared.body.isFavorite).toBe(false);
+
+    const bobDirect = await request(app).get("/api/snippets/2").set(BOB);
+    expect(bobDirect.status).toBe(200);
+    expect(bobDirect.body.isOwner).toBe(false);
+    expect(bobDirect.body.isFavorite).toBe(false);
+  });
+
+  it("Bob asking for visibility=private gets nothing of Alice's from either endpoint and no userId leaks", async () => {
+    const app = await makeApp();
+
+    const bobMine = await request(app).get("/api/snippets?visibility=private").set(BOB);
+    expect(bobMine.status).toBe(200);
+    expect(bobMine.body.map((s: any) => s.id)).toEqual([3]);
+    expect(JSON.stringify(bobMine.body)).not.toContain("a-private");
+    expect(JSON.stringify(bobMine.body)).not.toContain("userId");
+
+    const bobPublic = await request(app).get("/api/public/snippets?visibility=private").set(BOB);
+    expect(bobPublic.status).toBe(200);
+    // Must only return public snippets (id 2), never Alice's private snippet (id 1) or Bob's private (id 3)
+    expect(bobPublic.body.map((s: any) => s.id)).toEqual([2]);
+    expect(bobPublic.body[0].isOwner).toBe(false);
+    expect(bobPublic.body[0].isFavorite).toBe(false);
+    expect(JSON.stringify(bobPublic.body)).not.toContain("a-private");
+    expect(JSON.stringify(bobPublic.body)).not.toContain("userId");
+
+    // Forged visibility value changes nothing about ownership
+    const forged = await request(app).get("/api/snippets?visibility=admin").set(BOB);
+    expect(forged.status).toBe(200);
+    expect(forged.body.map((s: any) => s.id)).toEqual([3]);
+  });
+
+  it("GET /api/meta narrows languages and tags by visibility while keeping total counts intact", async () => {
+    const app = await makeApp();
+
+    const privMeta = await request(app).get("/api/meta?visibility=private").set(ALICE);
+    expect(privMeta.status).toBe(200);
+    expect(privMeta.headers["cache-control"]).toBe("private, no-cache");
+    expect(privMeta.body.languages).toEqual([{ name: "python", count: 1 }]);
+    expect(privMeta.body.tags).toEqual([{ name: "alice-secret-tag", count: 1 }]);
+    expect(privMeta.body.counts).toEqual({ total: 2, favorites: 2, public: 1, collections: 1 });
+
+    const pubMeta = await request(app).get("/api/meta?visibility=public").set(ALICE);
+    expect(pubMeta.status).toBe(200);
+    expect(pubMeta.body.languages).toEqual([{ name: "go", count: 1 }]);
+    expect(pubMeta.body.tags).toEqual([{ name: "shared-tag", count: 1 }]);
+    expect(pubMeta.body.counts).toEqual({ total: 2, favorites: 2, public: 1, collections: 1 });
+
+    // Unknown visibility value is ignored (returns all languages and tags)
+    const bogusMeta = await request(app).get("/api/meta?visibility=bogus").set(ALICE);
+    expect(bogusMeta.status).toBe(200);
+    expect(bogusMeta.body.languages.map((l: any) => l.name).sort()).toEqual(["go", "python"]);
+    expect(bogusMeta.body.counts).toEqual({ total: 2, favorites: 2, public: 1, collections: 1 });
+
+    // Signed out ignores visibility and always reports favorites: 0
+    const anonMeta = await request(app).get("/api/meta?visibility=private");
+    expect(anonMeta.status).toBe(200);
+    expect(anonMeta.body.languages).toEqual([{ name: "go", count: 1 }]);
+    expect(anonMeta.body.counts).toEqual({ total: 1, favorites: 0, public: 1, collections: 0 });
   });
 });

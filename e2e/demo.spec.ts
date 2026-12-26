@@ -25,7 +25,7 @@ test.describe("No-login demo (/demo)", () => {
     await page.goto("/demo", { waitUntil: "networkidle" });
 
     await expect(page.getByRole("region", { name: "Demo notice" })).toContainText("Read-only");
-    await expect(page.getByRole("heading", { level: 1, name: "Snippet Library" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Snippets" })).toBeVisible();
     await expect.poll(() => page.getByRole("article").count()).toBeGreaterThanOrEqual(10);
     // The real signed-in workspace: sidebar facets, account menu, New Snippet.
     await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
@@ -148,5 +148,36 @@ test.describe("No-login demo (/demo)", () => {
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+  });
+
+  test("WP6: supports Private/Public tabs and /demo/explore with community snippets and zero API calls", async ({
+    page,
+  }) => {
+    const apiCalls = trackApiRequests(page);
+    await page.goto("/demo", { waitUntil: "networkidle" });
+
+    const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+    await visNav.getByRole("link", { name: /Private/ }).click();
+    await expect(page).toHaveURL(/\/demo\/?\?visibility=private/);
+    await expect(page.getByRole("article").first()).toBeVisible();
+    await expect(page.getByText("Only you can see these.")).toBeVisible();
+
+    await visNav.getByRole("link", { name: /Public/ }).click();
+    await expect(page).toHaveURL(/\/demo\/?\?visibility=public/);
+    await expect(page.getByRole("article").first()).toBeVisible();
+
+    await page.locator("aside").first().getByRole("link", { name: "Public gallery" }).click();
+    await expect(page).toHaveURL(/\/demo\/explore$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Public gallery" })).toBeVisible();
+    // Community snippet that only exists in the gallery
+    await expect(page.getByText("Rate-limit token bucket")).toBeVisible();
+
+    // "Hide mine" leaves only what other people published
+    await expect(page.getByText("Yours", { exact: true }).first()).toBeVisible();
+    await page.getByRole("switch", { name: "Hide mine" }).click();
+    await expect(page.getByRole("article")).toHaveCount(3);
+    await expect(page.getByText("Yours", { exact: true })).toHaveCount(0);
+
+    expect(apiCalls).toEqual([]);
   });
 });

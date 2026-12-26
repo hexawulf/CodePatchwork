@@ -1,10 +1,11 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
-import type { InsertSnippet } from "@shared/schema";
+import type { InsertSnippet, LibraryMeta } from "@shared/schema";
 import type { SnippetView as Snippet } from "@shared/types";
-import type { VisibilityFilter } from "@/hooks/useSnippets";
 import { useToast } from "@/hooks/use-toast";
+import { ToastAction } from "@/components/ui/toast";
 import { DEMO_READ_ONLY_MESSAGE, isDemoMode } from "@/demo/demoMode";
 
 interface SnippetContextType {
@@ -17,10 +18,6 @@ interface SnippetContextType {
   selectedTags: string[];
   toggleTag: (tag: string) => void;
   setSelectedTags: (tags: string[]) => void;
-  favoritesOnly: boolean;
-  setFavoritesOnly: (val: boolean) => void;
-  visibility: VisibilityFilter;
-  setVisibility: (val: VisibilityFilter) => void;
   clearFilters: () => void;
 
   // Global UI overlays (single instances, zero per-card modal overhead)
@@ -32,6 +29,12 @@ interface SnippetContextType {
   openCreateEditor: () => void;
   openEditEditor: (snippet: Snippet) => void;
   closeEditor: () => void;
+  publishConfirmSnippet: Snippet | null;
+  requestTogglePublic: (snippet: Snippet) => void;
+  confirmPublish: (snippet: Snippet) => void;
+  cancelPublishConfirm: () => void;
+  focusAfterVisibilityRemoval: () => void;
+  pendingVisibilityIds: ReadonlySet<number>;
   isCommandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
   isImportExportOpen: boolean;
@@ -43,9 +46,9 @@ interface SnippetContextType {
   createSnippet: (snippet: InsertSnippet) => Promise<Snippet>;
   updateSnippet: (id: number, snippet: Omit<InsertSnippet, "userId">) => Promise<Snippet>;
   duplicateSnippet: (snippet: Snippet) => Promise<Snippet>;
+  saveCopy: (snippet: Snippet, onView?: () => void) => Promise<Snippet | undefined>;
   deleteSnippet: (id: number) => Promise<void>;
   toggleFavorite: (id: number) => Promise<void>;
-  togglePublic: (id: number) => Promise<Snippet>;
 }
 
 const SnippetContext = createContext<SnippetContextType | undefined>(undefined);
@@ -56,20 +59,70 @@ function isSnippetListKey(key: readonly unknown[]): boolean {
     typeof first === "string" &&
     (first === "/api/snippets" ||
       first.startsWith("/api/snippets?") ||
+      first === "/api/public/snippets" ||
+      first.startsWith("/api/public/snippets?") ||
       (first === "/api/collections" && key[2] === "snippets"))
   );
+}
+
+function isMetaKey(key: readonly unknown[]): boolean {
+  const first = key[0];
+  return typeof first === "string" && first.startsWith("/api/meta");
+}
+
+function findNeighborSnippetId(snippetId: number): number | null {
+  if (typeof document === "undefined") return null;
+  const cards = Array.from(document.querySelectorAll<HTMLElement>("main article[data-snippet-id]"));
+  const idx = cards.findIndex((el) => Number(el.dataset.snippetId) === snippetId);
+  if (idx === -1) return null;
+  const next = cards[idx + 1] ?? cards[idx - 1];
+  return next ? Number(next.dataset.snippetId) : null;
+}
+
+function moveFocusAfterRemoval(removedId: number, neighborId: number | null): void {
+  if (typeof document === "undefined") return;
+  const focusIsLost = document.activeElement === document.body;
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  if (dialog) {
+    if (focusIsLost) dialog.focus();
+    return;
+  }
+  // On "All" the card only moves to the other group, which mounts it again: follow it there.
+  const moved = document.querySelector(`main article[data-snippet-id="${removedId}"]`);
+  if (moved) {
+    if (focusIsLost) moved.querySelector<HTMLElement>('[aria-label="More options"]')?.focus();
+    return;
+  }
+
+  if (neighborId !== null) {
+    const nextBtn = document.querySelector<HTMLElement>(
+      `main article[data-snippet-id="${neighborId}"] button`,
+    );
+    if (nextBtn) {
+      nextBtn.focus();
+      return;
+    }
+  }
+  const heading = document.querySelector<HTMLElement>("main h1");
+  if (heading) {
+    heading.focus();
+  }
 }
 
 export function SnippetProvider({ children }: { children: ReactNode }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [visibility, setVisibility] = useState<VisibilityFilter>("all");
 
   const [inspectedSnippet, setInspectedSnippet] = useState<Snippet | null>(null);
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [publishConfirmSnippet, setPublishConfirmSnippet] = useState<Snippet | null>(null);
+  const [pendingVisibilityIds, setPendingVisibilityIds] = useState<Set<number>>(() => new Set());
+  const inFlightVisibilityRef = useRef<Set<number>>(new Set());
+  const pendingFocusRemovalRef = useRef<{ removedId: number; neighborId: number | null } | null>(
+    null,
+  );
   const [isCommandOpen, setCommandOpen] = useState(false);
   const [isImportExportOpen, setImportExportOpen] = useState(false);
   const [isAboutOpen, setAboutOpen] = useState(false);
@@ -93,19 +146,51 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     setSearchTerm("");
     setSelectedLanguages([]);
     setSelectedTags([]);
-    setFavoritesOnly(false);
-    setVisibility("all");
   }, []);
 
+  const [location] = useLocation();
+  const prevRouteRef = useRef(location.replace(/^\/demo(?=\/|$)/, "") || "/");
+  useEffect(() => {
+    const current = location.replace(/^\/demo(?=\/|$)/, "") || "/";
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = current;
+    if ((prev === "/" && current === "/explore") || (prev === "/explore" && current === "/")) {
+      clearFilters();
+    }
+  }, [location, clearFilters]);
+
   const patchCachedSnippets = useCallback(
-    (updater: (list: Snippet[]) => Snippet[]) => {
+    (updater: (list: Snippet[], queryKey: readonly unknown[]) => Snippet[]) => {
       const snapshots: Array<[readonly unknown[], Snippet[] | undefined]> = [];
       for (const query of queryClient.getQueryCache().findAll()) {
         if (!isSnippetListKey(query.queryKey)) continue;
         const prev = queryClient.getQueryData<Snippet[]>(query.queryKey);
         if (Array.isArray(prev)) {
           snapshots.push([query.queryKey, prev]);
-          queryClient.setQueryData<Snippet[]>(query.queryKey, updater(prev));
+          queryClient.setQueryData<Snippet[]>(query.queryKey, updater(prev, query.queryKey));
+        }
+      }
+      return snapshots;
+    },
+    [queryClient],
+  );
+
+  const patchCachedMetaCounts = useCallback(
+    (deltaPublic: number) => {
+      const snapshots: Array<[readonly unknown[], LibraryMeta | undefined]> = [];
+      for (const query of queryClient.getQueryCache().findAll()) {
+        if (!isMetaKey(query.queryKey)) continue;
+        const prev = queryClient.getQueryData<LibraryMeta>(query.queryKey);
+        if (prev?.counts) {
+          snapshots.push([query.queryKey, prev]);
+          const nextPublic = Math.min(
+            prev.counts.total,
+            Math.max(0, prev.counts.public + deltaPublic),
+          );
+          queryClient.setQueryData<LibraryMeta>(query.queryKey, {
+            ...prev,
+            counts: { ...prev.counts, public: nextPublic },
+          });
         }
       }
       return snapshots;
@@ -114,7 +199,7 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
   );
 
   const restoreSnapshots = useCallback(
-    (snapshots?: Array<[readonly unknown[], Snippet[] | undefined]>) => {
+    <T,>(snapshots?: Array<[readonly unknown[], T | undefined]>) => {
       if (!snapshots) return;
       for (const [key, data] of snapshots) {
         queryClient.setQueryData(key, data);
@@ -125,11 +210,13 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
 
   const createSnippetMutation = useMutation({
     mutationFn: (snippet: InsertSnippet) => apiRequest<Snippet>("POST", "/api/snippets", snippet),
-    onSuccess: () => {
+    onSuccess: (created) => {
       invalidateSnippetQueries(queryClient);
       toast({
-        title: "Snippet created",
-        description: "Your code snippet has been saved.",
+        title: created.isPublic ? "Saved as public" : "Saved as private",
+        description: created.isPublic
+          ? "Anyone can find this snippet in the public gallery."
+          : "Only you can see this snippet.",
       });
     },
     onError: (error) => {
@@ -209,34 +296,135 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     },
   });
 
-  const togglePublicMutation = useMutation({
-    mutationFn: (id: number) => apiRequest<Snippet>("POST", `/api/snippets/${id}/publish`),
-    onMutate: async (id) => {
-      const snapshots = patchCachedSnippets((list) =>
-        list.map((s) => (s.id === id ? { ...s, isPublic: !s.isPublic } : s)),
-      );
-      setInspectedSnippet((cur) => (cur?.id === id ? { ...cur, isPublic: !cur.isPublic } : cur));
-      return { snapshots };
-    },
-    onSuccess: (updated) => {
-      setInspectedSnippet((cur) => (cur?.id === updated.id ? updated : cur));
-      invalidateSnippetQueries(queryClient);
-      toast({
-        title: updated.isPublic ? "Snippet published" : "Snippet set to private",
-        description: updated.isPublic
-          ? "Anyone with the share link can now view this snippet."
-          : "Only you can view this snippet now.",
+  const applyVisibilityToCaches = useCallback(
+    (id: number, targetIsPublic: boolean) => {
+      const snippetSnapshots = patchCachedSnippets((list, queryKey) => {
+        const first = typeof queryKey[0] === "string" ? queryKey[0] : "";
+        if (first.includes("visibility=private") && targetIsPublic) {
+          return list.filter((s) => s.id !== id);
+        }
+        if (
+          (first.includes("visibility=public") || first.startsWith("/api/public/snippets")) &&
+          !targetIsPublic
+        ) {
+          return list.filter((s) => s.id !== id);
+        }
+        return list.map((s) => (s.id === id ? { ...s, isPublic: targetIsPublic } : s));
       });
+      const metaSnapshots = patchCachedMetaCounts(targetIsPublic ? 1 : -1);
+      return { snippetSnapshots, metaSnapshots };
     },
-    onError: (error, _id, ctx) => {
-      restoreSnapshots(ctx?.snapshots);
-      toast({
-        title: "Error updating visibility",
-        description: error.message,
-        variant: "destructive",
-      });
+    [patchCachedSnippets, patchCachedMetaCounts],
+  );
+
+  const runVisibilityToggle = useCallback(
+    async (
+      id: number,
+      currentIsPublic: boolean,
+      options?: { isUndo?: boolean; deferFocus?: boolean },
+    ): Promise<Snippet | undefined> => {
+      if (inFlightVisibilityRef.current.has(id)) return undefined;
+      inFlightVisibilityRef.current.add(id);
+      setPendingVisibilityIds(new Set(inFlightVisibilityRef.current));
+
+      const neighborId = findNeighborSnippetId(id);
+      const targetIsPublic = !currentIsPublic;
+
+      const prevInspected = inspectedSnippet;
+      const cacheSnapshots = applyVisibilityToCaches(id, targetIsPublic);
+      setInspectedSnippet((cur) => (cur?.id === id ? { ...cur, isPublic: targetIsPublic } : cur));
+
+      if (options?.deferFocus) {
+        pendingFocusRemovalRef.current = { removedId: id, neighborId };
+      } else {
+        requestAnimationFrame(() => moveFocusAfterRemoval(id, neighborId));
+      }
+
+      try {
+        // Send the wanted state: this page may be stale, and a plain toggle could then publish.
+        const updated = await apiRequest<Snippet>("POST", `/api/snippets/${id}/publish`, {
+          isPublic: targetIsPublic,
+        });
+        const resolvedIsPublic = updated.isPublic === true;
+        setInspectedSnippet((cur) => (cur?.id === updated.id ? updated : cur));
+
+        void invalidateSnippetQueries(queryClient);
+
+        if (!resolvedIsPublic) {
+          let undone = false;
+          const handle = toast({
+            title: "Snippet set to private",
+            description: "Only you can see this snippet now. Existing share links stop working.",
+            action: (
+              <ToastAction
+                altText="Undo making snippet private"
+                onClick={() => {
+                  if (undone) return;
+                  undone = true;
+                  handle.dismiss();
+                  void runVisibilityToggle(updated.id, false, { isUndo: true });
+                }}
+              >
+                Undo
+              </ToastAction>
+            ),
+          });
+        } else {
+          toast({
+            title: options?.isUndo ? "Restored to public" : "Snippet published",
+            description: "Anyone can find and copy this snippet in the public gallery.",
+          });
+        }
+
+        return updated;
+      } catch (error) {
+        restoreSnapshots(cacheSnapshots.snippetSnapshots);
+        restoreSnapshots(cacheSnapshots.metaSnapshots);
+        setInspectedSnippet(prevInspected);
+        toast({
+          title: "Error updating visibility",
+          description: error instanceof Error ? error.message : "Failed to update visibility",
+          variant: "destructive",
+        });
+        return undefined;
+      } finally {
+        inFlightVisibilityRef.current.delete(id);
+        setPendingVisibilityIds(new Set(inFlightVisibilityRef.current));
+      }
     },
-  });
+    [applyVisibilityToCaches, inspectedSnippet, queryClient, restoreSnapshots, toast],
+  );
+
+  const requestTogglePublic = useCallback(
+    (snippet: Snippet) => {
+      if (inFlightVisibilityRef.current.has(snippet.id)) return;
+      if (snippet.isPublic) {
+        void runVisibilityToggle(snippet.id, true);
+      } else {
+        setPublishConfirmSnippet(snippet);
+      }
+    },
+    [runVisibilityToggle],
+  );
+
+  const confirmPublish = useCallback(
+    (snippet: Snippet) => {
+      setPublishConfirmSnippet(null);
+      void runVisibilityToggle(snippet.id, false, { deferFocus: true });
+    },
+    [runVisibilityToggle],
+  );
+
+  const cancelPublishConfirm = useCallback(() => {
+    setPublishConfirmSnippet(null);
+  }, []);
+
+  const focusAfterVisibilityRemoval = useCallback(() => {
+    const pending = pendingFocusRemovalRef.current;
+    pendingFocusRemovalRef.current = null;
+    if (!pending) return;
+    requestAnimationFrame(() => moveFocusAfterRemoval(pending.removedId, pending.neighborId));
+  }, []);
 
   const openCreateEditor = useCallback(() => {
     if (isDemoMode()) {
@@ -279,6 +467,51 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     [createSnippetMutation],
   );
 
+  const saveCopy = useCallback(
+    async (snippet: Snippet, onView?: () => void): Promise<Snippet | undefined> => {
+      if (isDemoMode()) {
+        toast({ title: "Demo", description: DEMO_READ_ONLY_MESSAGE, variant: "destructive" });
+        return undefined;
+      }
+      try {
+        const created = await apiRequest<Snippet>("POST", "/api/snippets", {
+          title: snippet.title,
+          code: snippet.code,
+          language: snippet.language,
+          description: snippet.description ?? null,
+          tags: snippet.tags ?? [],
+          isFavorite: false,
+          isPublic: false,
+        });
+        void invalidateSnippetQueries(queryClient);
+        const handle = toast({
+          title: "Saved a private copy",
+          description: `"${created.title}" is now in your private snippets.`,
+          action: onView ? (
+            <ToastAction
+              altText="View private snippets"
+              onClick={() => {
+                handle.dismiss();
+                onView();
+              }}
+            >
+              View
+            </ToastAction>
+          ) : undefined,
+        });
+        return created;
+      } catch (error) {
+        toast({
+          title: "Error saving copy",
+          description: error instanceof Error ? error.message : "Could not save a copy.",
+          variant: "destructive",
+        });
+        return undefined;
+      }
+    },
+    [queryClient, toast],
+  );
+
   return (
     <SnippetContext.Provider
       value={{
@@ -290,10 +523,6 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         selectedTags,
         toggleTag,
         setSelectedTags,
-        favoritesOnly,
-        setFavoritesOnly,
-        visibility,
-        setVisibility,
         clearFilters,
         inspectedSnippet,
         openInspector: setInspectedSnippet,
@@ -303,6 +532,12 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         openCreateEditor,
         openEditEditor,
         closeEditor,
+        publishConfirmSnippet,
+        requestTogglePublic,
+        confirmPublish,
+        cancelPublishConfirm,
+        focusAfterVisibilityRemoval,
+        pendingVisibilityIds,
         isCommandOpen,
         setCommandOpen,
         isImportExportOpen,
@@ -312,11 +547,11 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         createSnippet: (snippet) => createSnippetMutation.mutateAsync(snippet),
         updateSnippet: (id, snippet) => updateSnippetMutation.mutateAsync({ id, snippet }),
         duplicateSnippet,
+        saveCopy,
         deleteSnippet: (id) => deleteSnippetMutation.mutateAsync(id),
         toggleFavorite: async (id) => {
           await toggleFavoriteMutation.mutateAsync(id);
         },
-        togglePublic: (id) => togglePublicMutation.mutateAsync(id),
       }}
     >
       {children}

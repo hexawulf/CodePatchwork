@@ -38,6 +38,8 @@ const createSnippetSchema = z.object({
 
 const updateSnippetSchema = insertSnippetSchema.omit({ userId: true });
 
+const setVisibilitySchema = z.object({ isPublic: z.boolean().optional() });
+
 function bumpViewCount(id: number): void {
   storage.incrementSnippetViewCount(id).catch((err: unknown) => {
     logger.warn(`Failed to increment view count for snippet ${id}:`, err instanceof Error ? err.message : String(err));
@@ -240,7 +242,9 @@ export function registerSnippetRoutes(app: Express): void {
     asyncHandler("POST /api/snippets/:id/publish", "Failed to publish snippet", async (req, res) => {
       const id = parseId(req.params.id);
       await requireOwnedSnippet(id, req.user!.id, "Not found");
-      const updated = await storage.toggleSnippetPublic(id);
+      // With isPublic the request is idempotent; without a body it toggles, as before.
+      const { isPublic } = setVisibilitySchema.parse(req.body ?? {});
+      const updated = await storage.toggleSnippetPublic(id, isPublic);
       res.json(toSnippetView(updated, req.user!.id));
     }),
   );
@@ -274,23 +278,31 @@ export function registerSnippetRoutes(app: Express): void {
 
   app.get(
     "/api/public/snippets",
+    optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets", "Failed to get public snippets", async (req, res) => {
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
       const filters = buildSnippetFilters(req.query, { isPublic: true });
       delete filters.favorites;
       const snippets = await storage.getSnippets(filters);
-      res.json(snippets.map((s) => toSnippetView(s)));
+      res.json(snippets.map((s) => toSnippetView(s, req.user?.id)));
     }),
   );
 
   app.get(
     "/api/public/snippets/:id",
+    optionalAuthMiddleware,
     asyncHandler("GET /api/public/snippets/:id", "Failed to get public snippet", async (req, res) => {
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
       const id = parseId(req.params.id);
       const snippet = await storage.getSnippet(id);
       if (!snippet || !snippet.isPublic) {
         throw new HttpError(404, "Snippet not found or not public");
       }
-      res.json(toSnippetView(snippet));
+      res.json(toSnippetView(snippet, req.user?.id));
     }),
   );
 
@@ -300,7 +312,15 @@ export function registerSnippetRoutes(app: Express): void {
     "/api/meta",
     optionalAuthMiddleware,
     asyncHandler("GET /api/meta", "Failed to fetch library metadata", async (req, res) => {
-      const meta = await storage.getMeta(req.user?.id);
+      if (req.headers.authorization) {
+        res.setHeader("Cache-Control", "private, no-cache");
+      }
+      const rawVisibility = req.query.visibility;
+      const visibility =
+        req.user && (rawVisibility === "private" || rawVisibility === "public")
+          ? rawVisibility
+          : undefined;
+      const meta = await storage.getMeta(req.user?.id, visibility);
       res.json(meta);
     }),
   );

@@ -24,6 +24,8 @@ export function onAuthStateChanged(
   };
 }
 
+export const onIdTokenChanged = onAuthStateChanged;
+
 export async function signInWithPopup(
   auth: StubAuth,
   _provider: unknown,

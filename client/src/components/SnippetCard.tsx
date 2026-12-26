@@ -52,6 +52,8 @@ interface SnippetCardProps {
   snippet: Snippet;
   viewMode: "grid" | "list";
   isPublicView?: boolean;
+  isGalleryView?: boolean;
+  onSaveCopy?: (snippet: Snippet) => void;
   onRemoveFromCollection?: (snippetId: number) => void;
   onSelectLanguage?: (language: string) => void;
   onSelectTag?: (tag: string) => void;
@@ -61,13 +63,16 @@ const SnippetCard = memo(function SnippetCard({
   snippet,
   viewMode,
   isPublicView = false,
+  isGalleryView = false,
+  onSaveCopy,
   onRemoveFromCollection,
   onSelectLanguage,
   onSelectTag,
 }: SnippetCardProps) {
   const {
     toggleFavorite,
-    togglePublic,
+    requestTogglePublic,
+    pendingVisibilityIds,
     deleteSnippet,
     duplicateSnippet,
     openInspector,
@@ -115,6 +120,7 @@ const SnippetCard = memo(function SnippetCard({
 
   return (
     <article
+      data-snippet-id={snippet.id}
       className={cn(
         "group flex flex-col rounded-xl border border-border bg-card shadow-sm transition-all duration-150 hover:border-primary/40 hover:shadow-md overflow-hidden",
         viewMode === "list" && "md:flex-row",
@@ -208,6 +214,15 @@ const SnippetCard = memo(function SnippetCard({
                     <Download className="mr-2 h-4 w-4" />
                     Download file
                   </DropdownMenuItem>
+                  {isGalleryView && !snippet.isOwner && onSaveCopy && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => onSaveCopy(snippet)}>
+                        <CopyPlus className="mr-2 h-4 w-4" />
+                        Save a copy
+                      </DropdownMenuItem>
+                    </>
+                  )}
                   {isOwner && (
                     <>
                       <DropdownMenuSeparator />
@@ -223,7 +238,10 @@ const SnippetCard = memo(function SnippetCard({
                         <Share2 className="mr-2 h-4 w-4" />
                         {isSharing ? "Creating link..." : "Share link"}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => togglePublic(snippet.id)}>
+                      <DropdownMenuItem
+                        onClick={() => requestTogglePublic(snippet)}
+                        disabled={pendingVisibilityIds.has(snippet.id)}
+                      >
                         <Globe className="mr-2 h-4 w-4" />
                         {snippet.isPublic ? "Make private" : "Make public"}
                       </DropdownMenuItem>
@@ -277,10 +295,21 @@ const SnippetCard = memo(function SnippetCard({
                 {snippet.language}
               </span>
             ))}
-          {!isPublicView && snippet.isPublic && (
+          {isGalleryView && snippet.isOwner && (
+            <span className="inline-flex items-center rounded-md bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              Yours
+            </span>
+          )}
+          {!isPublicView && !isGalleryView && snippet.isPublic && (
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-              <Globe className="h-3 w-3" />
+              <Globe className="h-3 w-3" aria-hidden="true" />
               Public
+            </span>
+          )}
+          {!isPublicView && !isGalleryView && !snippet.isPublic && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              Private
             </span>
           )}
           {snippet.tags?.slice(0, 4).map((tag) =>
@@ -328,10 +357,7 @@ const SnippetCard = memo(function SnippetCard({
         {viewMode === "list" && (
           <div className="mt-auto hidden pt-3 text-[11px] text-muted-foreground md:flex md:items-center md:justify-between">
             <span>Updated {formatDistanceToNow(new Date(snippet.updatedAt), { addSuffix: true })}</span>
-            <span className="inline-flex items-center gap-1">
-              {!snippet.isPublic && <Lock className="h-3 w-3 opacity-60" />}
-              {snippet.viewCount ?? 0} views
-            </span>
+            <span>{snippet.viewCount ?? 0} views</span>
           </div>
         )}
       </div>

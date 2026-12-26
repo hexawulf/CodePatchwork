@@ -275,7 +275,7 @@ export interface IStorage {
 
   getLanguages(userId?: string): Promise<string[]>;
   getTags(userId?: string): Promise<string[]>;
-  getMeta(userId?: string): Promise<LibraryMeta>;
+  getMeta(userId?: string, visibility?: "private" | "public"): Promise<LibraryMeta>;
 
   getCollections(userId?: string): Promise<CollectionWithCount[]>;
   getCollection(id: number): Promise<Collection | undefined>;
@@ -290,7 +290,7 @@ export interface IStorage {
 
   getSnippetByShareId(shareId: string): Promise<Snippet | undefined>;
   generateShareId(snippetId: number): Promise<string>;
-  toggleSnippetPublic(snippetId: number): Promise<Snippet>;
+  toggleSnippetPublic(snippetId: number, target?: boolean): Promise<Snippet>;
 
   getComment(id: number): Promise<Comment | undefined>;
   getCommentsBySnippetId(snippetId: number): Promise<CommentView[]>;

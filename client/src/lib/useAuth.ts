@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
-  onAuthStateChanged,
+  onIdTokenChanged,
   signInWithPopup,
   signOut as firebaseSignOut,
 } from "@firebase/auth";
 import { auth, googleProvider } from "./firebase";
+import { resetQueryCacheForAuthChange } from "./queryClient";
+import { dismissAllToasts } from "@/hooks/use-toast";
 
 export interface AppUser {
   id: string;
@@ -30,21 +32,57 @@ async function syncBackendUser(idToken: string): Promise<AppUser | null> {
 export function useAuth() {
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const lastUidRef = useRef<string | null>(null);
+  const hasInitializedRef = useRef(false);
+  const authSeqRef = useRef(0);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+    const unsubscribe = onIdTokenChanged(auth, async (fbUser) => {
+      const nextUid = fbUser?.uid ?? null;
+      const prevUid = lastUidRef.current;
+
+      // Token refresh for the same signed-in user: keep cache, open editors, and filters intact.
+      if (hasInitializedRef.current && nextUid !== null && nextUid === prevUid) {
+        return;
+      }
+
+      const seq = ++authSeqRef.current;
+      const userChanged = prevUid !== nextUid;
+
+      if (userChanged) {
+        resetQueryCacheForAuthChange();
+        dismissAllToasts();
+        lastUidRef.current = nextUid;
+        if (fbUser) setLoading(true);
+        setUser(null);
+      }
+      hasInitializedRef.current = true;
+
       if (fbUser) {
         try {
           const idToken = await fbUser.getIdToken(true);
-          setUser(await syncBackendUser(idToken));
+          const synced = await syncBackendUser(idToken);
+          if (seq !== authSeqRef.current) return;
+          resetQueryCacheForAuthChange();
+          if (!synced) {
+            lastUidRef.current = null;
+          }
+          setUser(synced);
         } catch (e) {
+          if (seq !== authSeqRef.current) return;
           console.error("[useAuth] error during auth flow:", e);
+          resetQueryCacheForAuthChange();
+          lastUidRef.current = null;
           setUser(null);
         }
       } else {
+        if (seq !== authSeqRef.current) return;
         setUser(null);
       }
-      setLoading(false);
+
+      if (seq === authSeqRef.current) {
+        setLoading(false);
+      }
     });
 
     return () => unsubscribe();
@@ -53,7 +91,7 @@ export function useAuth() {
   const signIn = useCallback(async () => {
     setLoading(true);
     try {
-      // onAuthStateChanged handles syncing the signed-in user with /api/auth/user
+      // onIdTokenChanged handles clearing cache and syncing the signed-in user with /api/auth/user
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const fbErr = err as { code?: string; message?: string };
@@ -67,8 +105,11 @@ export function useAuth() {
   const signOut = useCallback(async () => {
     setLoading(true);
     try {
-      await firebaseSignOut(auth);
+      resetQueryCacheForAuthChange();
+      dismissAllToasts();
+      lastUidRef.current = null;
       setUser(null);
+      await firebaseSignOut(auth);
     } catch (err) {
       console.error("[useAuth] signOut error:", err);
     } finally {

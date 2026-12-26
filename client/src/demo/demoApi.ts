@@ -1,4 +1,11 @@
-import { DEMO_COLLECTIONS, DEMO_COMMENTS, DEMO_ITEMS, DEMO_SNIPPETS, type DemoSnippet } from "./fixtures";
+import {
+  DEMO_COLLECTIONS,
+  DEMO_COMMENTS,
+  DEMO_COMMUNITY_SNIPPETS,
+  DEMO_ITEMS,
+  DEMO_SNIPPETS,
+  type DemoSnippet,
+} from "./fixtures";
 import { DEMO_READ_ONLY_MESSAGE } from "./demoMode";
 
 /**
@@ -18,14 +25,14 @@ export class DemoReadOnlyError extends Error {
 const byNewest = (a: DemoSnippet, b: DemoSnippet) =>
   new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
 
-function filterSnippets(params: URLSearchParams): DemoSnippet[] {
+function filterSnippets(source: DemoSnippet[], params: URLSearchParams): DemoSnippet[] {
   const search = (params.get("search") ?? "").toLowerCase();
   const languages = params.getAll("language");
   const tags = params.getAll("tag");
   const favorites = params.get("favorites") === "true";
   const visibility = params.get("visibility");
 
-  return DEMO_SNIPPETS.filter((s) => {
+  return source.filter((s) => {
     if (search) {
       const haystack = `${s.title}\n${s.description ?? ""}\n${s.code}`.toLowerCase();
       if (!haystack.includes(search)) return false;
@@ -57,9 +64,27 @@ function notFound(): never {
 }
 
 function read(pathname: string, params: URLSearchParams): unknown {
-  if (pathname === "/api/snippets") return filterSnippets(params);
+  if (pathname === "/api/snippets") return filterSnippets(DEMO_SNIPPETS, params);
 
-  if (pathname === "/api/public/snippets") return filterSnippets(params).filter((s) => s.isPublic);
+  if (pathname === "/api/public/snippets") {
+    const galleryPool = [
+      ...DEMO_SNIPPETS.filter((s) => s.isPublic).map((s) => ({ ...s, isOwner: true })),
+      ...DEMO_COMMUNITY_SNIPPETS,
+    ];
+    const galleryParams = new URLSearchParams(params);
+    galleryParams.delete("visibility");
+    galleryParams.delete("favorites");
+    return filterSnippets(galleryPool, galleryParams);
+  }
+
+  let match = pathname.match(/^\/api\/public\/snippets\/(\d+)$/);
+  if (match) {
+    const id = Number(match[1]);
+    const found = [...DEMO_SNIPPETS, ...DEMO_COMMUNITY_SNIPPETS].find(
+      (s) => s.id === id && s.isPublic,
+    );
+    return found ?? notFound();
+  }
 
   if (pathname === "/api/snippets/export") {
     return DEMO_SNIPPETS.slice()
@@ -78,9 +103,16 @@ function read(pathname: string, params: URLSearchParams): unknown {
   }
 
   if (pathname === "/api/meta") {
+    const visibility = params.get("visibility");
+    const facetRows =
+      visibility === "public"
+        ? DEMO_SNIPPETS.filter((s) => s.isPublic)
+        : visibility === "private"
+          ? DEMO_SNIPPETS.filter((s) => !s.isPublic)
+          : DEMO_SNIPPETS;
     return {
-      languages: countBy(DEMO_SNIPPETS.map((s) => s.language)),
-      tags: countBy(DEMO_SNIPPETS.flatMap((s) => s.tags ?? [])),
+      languages: countBy(facetRows.map((s) => s.language)),
+      tags: countBy(facetRows.flatMap((s) => s.tags ?? [])),
       counts: {
         total: DEMO_SNIPPETS.length,
         favorites: DEMO_SNIPPETS.filter((s) => s.isFavorite).length,
@@ -97,7 +129,7 @@ function read(pathname: string, params: URLSearchParams): unknown {
     return DEMO_COLLECTIONS.map((c) => ({ ...c, snippetCount: snippetsInCollection(c.id).length }));
   }
 
-  let match = pathname.match(/^\/api\/collections\/(\d+)$/);
+  match = pathname.match(/^\/api\/collections\/(\d+)$/);
   if (match) {
     const collection = DEMO_COLLECTIONS.find((c) => c.id === Number(match![1]));
     return collection ?? notFound();
@@ -110,7 +142,14 @@ function read(pathname: string, params: URLSearchParams): unknown {
   }
 
   match = pathname.match(/^\/api\/snippets\/(\d+)$/);
-  if (match) return DEMO_SNIPPETS.find((s) => s.id === Number(match![1])) ?? notFound();
+  if (match) {
+    const id = Number(match[1]);
+    return (
+      DEMO_SNIPPETS.find((s) => s.id === id) ??
+      DEMO_COMMUNITY_SNIPPETS.find((s) => s.id === id) ??
+      notFound()
+    );
+  }
 
   match = pathname.match(/^\/api\/snippets\/(\d+)\/collections$/);
   if (match) {

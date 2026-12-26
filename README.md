@@ -11,7 +11,7 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 **Try it without signing in:** [https://codepatchwork.com/demo](https://codepatchwork.com/demo) opens the full library on sample data. It is read-only, runs entirely in your browser, and makes no API calls.
 
-![CodePatchwork 3.1 snippet library in light mode](docs/screenshots/library-light.png)
+![CodePatchwork Your Snippets workspace in light mode](docs/screenshots/library-light.png)
 
 ## Release history
 
@@ -23,21 +23,25 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 ## Screenshots
 
-Light mode, CodePatchwork 3.1.0, taken from the read-only [demo](https://codepatchwork.com/demo).
+Light mode, taken from the read-only [demo](https://codepatchwork.com/demo).
 
 <table>
   <tr>
     <td width="50%">
+      <strong>Private Snippets Tab</strong><br/>
+      <img src="docs/screenshots/library-private-light.png" alt="Your Snippets filtered to Private snippets only with visibility tabs and lock badges" />
+    </td>
+    <td width="50%">
       <strong>Snippet Inspector Drawer</strong><br/>
       <img src="docs/screenshots/snippet-drawer.png" alt="Snippet Inspector Drawer with line numbers, copy, Markdown and download actions, collections and comments" />
     </td>
+  </tr>
+  <tr>
     <td width="50%">
       <strong>Command Palette (<code>⌘K</code> / <code>Ctrl+K</code>)</strong><br/>
       <img src="docs/screenshots/command-palette.png" alt="Command palette with actions and snippet search" />
     </td>
-  </tr>
-  <tr>
-    <td colspan="2">
+    <td width="50%">
       <strong>Collections</strong><br/>
       <img src="docs/screenshots/collection-detail.png" alt="A collection of four frontend snippets with export to JSON" />
     </td>
@@ -46,9 +50,10 @@ Light mode, CodePatchwork 3.1.0, taken from the read-only [demo](https://codepat
 
 ## Features
 
-- **Unified Library Workspace** — Single-screen library at `/` with live language & tag facet counts (`GET /api/meta`), visibility filters (All / Public / Private), Favorites view, sorting, and instant Grid / List layout switching.
+- **Your Snippets & Public Gallery** — Signed-in workspace at `/` separates your **Private** and **Public** snippets with URL-backed tabs (`/?visibility=private|public&favorites=1`), grouped sections on All, explicit Private/Public badges, scoped language & tag facets (`GET /api/meta?visibility=...`), and a dedicated **Public gallery** at `/explore` with a **Yours** badge, **Hide mine**, and **Save a copy**.
+- **Safe Visibility Changes** — New snippets start private and label submit as **Save as private** / **Save as public**; publishing asks first in a confirmation dialog, while making a snippet private applies immediately with an **Undo** toast.
 - **Snippet Inspector Drawer** — Read full syntax-highlighted code with line-number and word-wrap toggles, Copy Code, Copy as Markdown, Download as File, Duplicate, inline Collection toggles, and inline Comments.
-- **Keyboard-First Command Palette (`⌘K` / `Ctrl+K`)** — Jump to any snippet, collection, action, or syntax theme from the keyboard. Single-key shortcuts: `/` (search), `N` (new snippet), `G` / `L` (grid / list), `Esc` (close).
+- **Keyboard-First Command Palette (`⌘K` / `Ctrl+K`)** — Searches across your entire snippet library (filter before limit), shows Private/Public status, and jumps straight to Private, Public, Public gallery, collections, actions, or syntax themes. Single-key shortcuts: `/` (search), `N` (new snippet), `G` / `L` (grid / list), `Esc` (close).
 - **Upgraded Snippet Editor** — Tab-key indentation, live Write / Preview toggle, interactive tag chip input with autocomplete, and inline Public/Private visibility toggle.
 - **Persisted Preferences** — Light / Dark / System theme, 5 Prism syntax themes, monospace font selector, tab width (2/4/8), line numbers, word wrap, and default layout.
 - **Collections & Batched Import/Export** — Collections with live counts, per-collection JSON export, and drag-and-drop JSON import with automatic batching, progress, and resumable retry.

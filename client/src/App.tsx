@@ -10,6 +10,7 @@ import { useAuthContext } from "@/contexts/AuthContext";
 
 const NotFound = lazy(() => import("@/pages/not-found"));
 const Home = lazy(() => import("@/pages/Home"));
+const Explore = lazy(() => import("@/pages/Explore"));
 const PublicHome = lazy(() => import("@/pages/PublicHome"));
 const Collections = lazy(() => import("@/pages/Collections"));
 const CollectionDetail = lazy(() => import("@/pages/CollectionDetail"));
@@ -29,6 +30,7 @@ function AuthenticatedRouter() {
     <Suspense fallback={<PageLoader />}>
       <Switch>
         <Route path="/" component={Home} />
+        <Route path="/explore" component={Explore} />
         <Route path="/snippets"><Redirect to="/" /></Route>
         <Route path="/collections" component={Collections} />
         <Route path="/collections/:id" component={CollectionDetail} />
@@ -47,6 +49,7 @@ function PublicRouter() {
     <Suspense fallback={<PageLoader />}>
       <Switch>
         <Route path="/" component={PublicHome} />
+        <Route path="/explore"><Redirect to="/" /></Route>
         <Route path="/login" component={SignInTriggerPage} />
         <Route path="/shared/:shareId" component={SharedSnippet} />
         <Route path="/snippets"><Redirect to="/" /></Route>
@@ -103,11 +106,13 @@ export default function App() {
     return <PageLoader />;
   }
 
+  const sessionKey = user?.id ?? "anonymous";
+
   return (
     <ThemeProvider>
       <PreferencesProvider>
-        <SnippetProvider>
-          <CollectionProvider>
+        <SnippetProvider key={sessionKey}>
+          <CollectionProvider key={sessionKey}>
             <TooltipProvider>
               {user ? <AuthenticatedRouter /> : <PublicRouter />}
               <Toaster />

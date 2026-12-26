@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SnippetView as Snippet } from "@shared/types";
 import SnippetCard from "./SnippetCard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -12,9 +13,12 @@ interface SnippetGridProps {
   error: Error | null;
   viewMode: "grid" | "list";
   isPublicView?: boolean;
+  isGalleryView?: boolean;
+  onSaveCopy?: (snippet: Snippet) => void;
   onRemoveFromCollection?: (snippetId: number) => void;
   onSelectLanguage?: (language: string) => void;
   onSelectTag?: (tag: string) => void;
+  emptyState?: ReactNode;
 }
 
 function formatErrorMessage(error: Error): string {
@@ -39,9 +43,12 @@ export default function SnippetGrid({
   error,
   viewMode,
   isPublicView = false,
+  isGalleryView = false,
+  onSaveCopy,
   onRemoveFromCollection,
   onSelectLanguage,
   onSelectTag,
+  emptyState,
 }: SnippetGridProps) {
   const { openCreateEditor } = useSnippetContext();
 
@@ -82,6 +89,7 @@ export default function SnippetGrid({
   }
 
   if (snippets.length === 0) {
+    if (emptyState) return <>{emptyState}</>;
     return (
       <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
@@ -113,6 +121,8 @@ export default function SnippetGrid({
           snippet={snippet}
           viewMode={viewMode}
           isPublicView={isPublicView}
+          isGalleryView={isGalleryView}
+          onSaveCopy={onSaveCopy}
           onRemoveFromCollection={onRemoveFromCollection}
           onSelectLanguage={onSelectLanguage}
           onSelectTag={onSelectTag}

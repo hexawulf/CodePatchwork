@@ -16,6 +16,7 @@ import { setDemoMode } from "./demoMode";
 
 const NotFound = lazy(() => import("@/pages/not-found"));
 const Home = lazy(() => import("@/pages/Home"));
+const Explore = lazy(() => import("@/pages/Explore"));
 const Collections = lazy(() => import("@/pages/Collections"));
 const CollectionDetail = lazy(() => import("@/pages/CollectionDetail"));
 const Tags = lazy(() => import("@/pages/Tags"));
@@ -60,6 +61,7 @@ function DemoRoutes() {
     <Suspense fallback={<PageLoader />}>
       <Switch>
         <Route path="/" component={Home} />
+        <Route path="/explore" component={Explore} />
         <Route path="/snippets">
           <Redirect to="/" />
         </Route>
