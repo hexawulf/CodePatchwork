@@ -1,8 +1,15 @@
 // Shared Playwright fixtures with a hard read-only guard for non-loopback base URLs.
 // When baseURL is not loopback (127.0.0.1 / localhost / ::1), EVERY non-GET/HEAD/OPTIONS
-// request to the app's own origin is aborted on `page` AND blocked before dispatch on the
-// `request` fixture, failing the test immediately.
-import { test as base, expect, type APIRequestContext } from "@playwright/test";
+// request to the app's own origin is stopped and fails the test. The guard sits where
+// contexts are created, so it covers every page and tab, contexts a test opens itself,
+// `page.request` / `context.request` and the `request` fixture.
+// e2e/live-guard.spec.ts proves each of these routes against a local server.
+import {
+  test as base,
+  expect,
+  type APIRequestContext,
+  type BrowserContext,
+} from "@playwright/test";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -29,107 +36,84 @@ function resolveTargetOrigin(urlOrPath: string, baseOrigin: string): string | nu
   }
 }
 
-function guardRequestContext(
-  ctx: APIRequestContext,
-  baseOrigin: string,
-  blocked: string[],
-): APIRequestContext {
-  const writeMethods = new Map<string, string>([
-    ["post", "POST"],
-    ["put", "PUT"],
-    ["patch", "PATCH"],
-    ["delete", "DELETE"],
-  ]);
+/** Guard one APIRequestContext in place (`page.request` and `context.request` are the same object). */
+function guardRequests(ctx: APIRequestContext, baseOrigin: string, blocked: string[]): void {
+  const stopWrite = (method: string, url: string) => {
+    if (SAFE_METHODS.has(method) || resolveTargetOrigin(url, baseOrigin) !== baseOrigin) return;
+    const detail = `${method} ${new URL(url, baseOrigin).href}`;
+    blocked.push(detail);
+    throw new Error(`Live read-only guard blocked ${detail}`);
+  };
 
-  return new Proxy(ctx, {
-    get(target, prop, receiver) {
-      if (typeof prop === "string" && writeMethods.has(prop)) {
-        const verb = writeMethods.get(prop)!;
-        return async (url: string, options?: unknown) => {
-          const targetOrigin = resolveTargetOrigin(url, baseOrigin);
-          if (targetOrigin === baseOrigin) {
-            const detail = `${verb} ${new URL(url, baseOrigin).href}`;
-            blocked.push(detail);
-            throw new Error(`Live read-only guard blocked non-GET APIRequestContext call: ${detail}`);
-          }
-          const fn = Reflect.get(target, prop, target) as (u: string, o?: unknown) => unknown;
-          return fn.call(target, url, options);
-        };
-      }
+  for (const verb of ["post", "put", "patch", "delete"] as const) {
+    const original = ctx[verb].bind(ctx);
+    ctx[verb] = async (url, options) => {
+      stopWrite(verb.toUpperCase(), url);
+      return original(url, options);
+    };
+  }
 
-      if (prop === "fetch") {
-        return async (urlOrRequest: string | { url(): string; method(): string }, options?: { method?: string }) => {
-          const url = typeof urlOrRequest === "string" ? urlOrRequest : urlOrRequest.url();
-          const method = (
-            options?.method ??
-            (typeof urlOrRequest === "string" ? "GET" : urlOrRequest.method())
-          ).toUpperCase();
-          const targetOrigin = resolveTargetOrigin(url, baseOrigin);
-          if (!SAFE_METHODS.has(method) && targetOrigin === baseOrigin) {
-            const detail = `${method} ${new URL(url, baseOrigin).href}`;
-            blocked.push(detail);
-            throw new Error(`Live read-only guard blocked non-GET request.fetch call: ${detail}`);
-          }
-          return target.fetch(urlOrRequest as never, options as never);
-        };
-      }
+  const originalFetch = ctx.fetch.bind(ctx);
+  ctx.fetch = async (urlOrRequest, options) => {
+    const isUrl = typeof urlOrRequest === "string";
+    const method = options?.method ?? (isUrl ? "GET" : urlOrRequest.method());
+    stopWrite(method.toUpperCase(), isUrl ? urlOrRequest : urlOrRequest.url());
+    return originalFetch(urlOrRequest, options);
+  };
+}
 
-      const value = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
+async function guardContext(ctx: BrowserContext, baseOrigin: string, blocked: string[]): Promise<void> {
+  guardRequests(ctx.request, baseOrigin, blocked);
+  await ctx.route("**/*", async (route) => {
+    const method = route.request().method().toUpperCase();
+    const url = route.request().url();
+    if (!SAFE_METHODS.has(method) && resolveTargetOrigin(url, baseOrigin) === baseOrigin) {
+      blocked.push(`${method} ${url}`);
+      await route.abort("blockedbyclient");
+      return;
+    }
+    await route.continue();
   });
 }
 
-export const test = base.extend({
-  page: async ({ page, baseURL }, use) => {
-    const resolvedBase = baseURL ?? process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
-    if (isLoopbackBaseUrl(resolvedBase)) {
-      await use(page);
-      return;
-    }
-
-    const baseOrigin = new URL(resolvedBase).origin;
-    const blockedWrites: string[] = [];
-
-    await page.route("**/*", async (route) => {
-      const req = route.request();
-      const method = req.method().toUpperCase();
-      if (!SAFE_METHODS.has(method) && resolveTargetOrigin(req.url(), baseOrigin) === baseOrigin) {
-        blockedWrites.push(`${method} ${req.url()}`);
-        await route.abort("blockedbyclient");
+export const test = base.extend<{ liveGuard: void }>({
+  // Automatic, so it wraps both factories before Playwright creates `context`, `page` or `request`.
+  liveGuard: [
+    async ({ browser, playwright, baseURL }, use) => {
+      const resolvedBase = baseURL ?? process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
+      if (isLoopbackBaseUrl(resolvedBase)) {
+        await use();
         return;
       }
-      await route.continue();
-    });
 
-    await use(page);
+      const baseOrigin = new URL(resolvedBase).origin;
+      const blocked: string[] = [];
+      const newBrowserContext = browser.newContext;
+      const newRequestContext = playwright.request.newContext;
+      browser.newContext = async (options) => {
+        const ctx = await newBrowserContext.call(browser, options);
+        await guardContext(ctx, baseOrigin, blocked);
+        return ctx;
+      };
+      playwright.request.newContext = async (options) => {
+        const ctx = await newRequestContext.call(playwright.request, options);
+        guardRequests(ctx, baseOrigin, blocked);
+        return ctx;
+      };
 
-    if (blockedWrites.length > 0) {
-      throw new Error(
-        `Live read-only guard aborted non-GET page request(s) to ${baseOrigin}: ${blockedWrites.join(", ")}`,
-      );
-    }
-  },
+      try {
+        await use();
+      } finally {
+        browser.newContext = newBrowserContext;
+        playwright.request.newContext = newRequestContext;
+      }
 
-  request: async ({ request, baseURL }, use) => {
-    const resolvedBase = baseURL ?? process.env.CODEPATCHWORK_BASE_URL ?? "http://127.0.0.1:3099";
-    if (isLoopbackBaseUrl(resolvedBase)) {
-      await use(request);
-      return;
-    }
-
-    const baseOrigin = new URL(resolvedBase).origin;
-    const blockedWrites: string[] = [];
-    const guarded = guardRequestContext(request, baseOrigin, blockedWrites);
-
-    await use(guarded);
-
-    if (blockedWrites.length > 0) {
-      throw new Error(
-        `Live read-only guard blocked non-GET request fixture call(s) to ${baseOrigin}: ${blockedWrites.join(", ")}`,
-      );
-    }
-  },
+      if (blocked.length > 0) {
+        throw new Error(`Live read-only guard stopped write(s) to ${baseOrigin}: ${blocked.join(", ")}`);
+      }
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };

@@ -18,7 +18,7 @@
     "test:cov": "vitest run --coverage --reporter=default --reporter=json --outputFile=coverage/vitest-results.json && node scripts/assert-vitest-results.mjs coverage/vitest-results.json",
     "test:watch": "vitest",
     "test:int": "REQUIRE_TEST_DB=1 vitest run server/__tests__/storage.integration.test.ts",
-    "test:e2e": "playwright test --project=chromium && node e2e/assert-results.mjs local",
+    "test:e2e": "playwright test --project=chromium --project=live-guard && node e2e/assert-results.mjs local",
     "test:e2e:auth": "playwright test --project=signed-in && node e2e/assert-results.mjs auth",
     "test:e2e:live": "CODEPATCHWORK_BASE_URL=https://codepatchwork.com playwright test --project=chromium && node e2e/assert-results.mjs live",
     "check:bundle": "node scripts/check-bundle-budget.mjs",

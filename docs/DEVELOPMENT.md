@@ -51,7 +51,7 @@
 | `npm test` | Run Vitest unit and route test suites (`server/`, `client/src/`, `tests/`) |
 | `npm run test:cov` | Run Vitest with 80% line coverage floor (`server/` + `shared/`) and zero-skip assertion |
 | `npm run test:int` | Run real PostgreSQL `DatabaseStorage` integration tests (`TEST_DATABASE_URL`) |
-| `npm run test:e2e` | Run Playwright Chromium smoke + demo E2E suite with zero-skip assertion |
+| `npm run test:e2e` | Run the Playwright smoke, demo and live-guard suites with zero-skip assertion |
 | `npm run test:e2e:auth` | Run signed-in Playwright E2E suite against a `--mode e2e` build + emulator stub |
 | `npm run test:e2e:live` | Run read-only Playwright E2E smoke suite against `https://codepatchwork.com` |
 | `npm run build` | Build client (`dist/public/`) with split vendor chunks and bundle server (`dist/index.js`) |
