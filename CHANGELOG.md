@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.4.0] — 2026-12-26
+
 ### Added
 - **Delete account** in Settings → Account removes the profile, snippets, collections and comments at once, after a new Google sign-in (`DELETE /api/auth/me`).
 - The owner of a snippet can delete comments of others on it. Comments have a delete button, and those by the owner of the snippet carry a **Snippet owner** badge.

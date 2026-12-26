@@ -1,7 +1,7 @@
 # CodePatchwork
 
 [![Live](https://img.shields.io/badge/Live-codepatchwork.com-0d9488?style=flat-square)](https://codepatchwork.com)
-[![Version](https://img.shields.io/badge/version-3.3.1-0d9488?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/version-3.4.0-0d9488?style=flat-square)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![CI](https://github.com/hexawulf/CodePatchwork/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/CodePatchwork/actions/workflows/ci.yml)
 
@@ -15,6 +15,7 @@ A fast, keyboard-first visual code snippet library with syntax highlighting, mul
 
 ## Release history
 
+- [3.4.0 — 2026-12-26](CHANGELOG.md#340--2026-12-26)
 - [3.3.1 — 2026-12-26](CHANGELOG.md#331--2026-12-26)
 - [3.3.0 — 2026-12-26](CHANGELOG.md#330--2026-12-26)
 - [3.2.0 — 2026-12-26](CHANGELOG.md#320--2026-12-26)
