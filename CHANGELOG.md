@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.3.0] — 2026-12-26
+
 ### Added
 - Signed-in **Public gallery** at `/explore` (and `/demo/explore`, redirecting to `/` when signed out) sharing the gallery filter bar and grid with the signed-out home page, with a **Yours** badge on owned cards, **Save a copy** (creating a private copy with the same title and a **View** toast action) for others' cards, a **Hide mine** switch, and automatic filter clearing when switching between Your Snippets and the gallery.
 - Three synthetic community snippets in `/demo/explore` (appearing only in the gallery, zero network calls) and scoped `/api/meta?visibility=private|public` support in `demoApi.ts`.
