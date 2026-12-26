@@ -108,13 +108,32 @@ export async function apiRequest<T = unknown>(
 }
 
 type UnauthorizedBehavior = "returnNull" | "throw";
+
+let authEpoch = 0;
+
+/**
+ * Cancel in-flight queries and clear the shared cache on any auth identity change.
+ * Advancing authEpoch also ensures any response that beat cancellation is discarded.
+ */
+export function resetQueryCacheForAuthChange(qc: QueryClient = queryClient): void {
+  authEpoch += 1;
+  void qc.cancelQueries();
+  qc.clear();
+}
+
 export function getQueryFn<T>({
   on401: unauthorizedBehavior,
 }: {
   on401: UnauthorizedBehavior;
 }): QueryFunction<T> {
-  return async ({ queryKey }) => {
+  return async ({ queryKey, signal }) => {
+    const requestEpoch = authEpoch;
+    const requestUid = auth.currentUser?.uid ?? null;
     const token = await getAuthToken();
+
+    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+      throw new DOMException("Auth session changed", "AbortError");
+    }
 
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -123,14 +142,25 @@ export function getQueryFn<T>({
     const res = await fetch(url, {
       headers,
       credentials: "include",
+      signal,
     });
+
+    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+      throw new DOMException("Auth session changed", "AbortError");
+    }
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
       return null as T;
     }
 
     await throwIfResNotOk(res);
-    return (await res.json()) as T;
+    const data = (await res.json()) as T;
+
+    if (requestEpoch !== authEpoch || (auth.currentUser?.uid ?? null) !== requestUid) {
+      throw new DOMException("Auth session changed", "AbortError");
+    }
+
+    return data;
   };
 }
 

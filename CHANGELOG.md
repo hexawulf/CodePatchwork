@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Clear the TanStack Query cache, abort in-flight queries, dismiss active toasts, and remount user-scoped providers whenever the signed-in account changes (sign-out, sign-in, or cross-tab account switch), preventing a previous user's cached or late-arriving private snippets from appearing in the next session while preserving open editor drafts across same-user token refreshes.
+
 ## [3.2.0] — 2026-12-26
 
 ### Added

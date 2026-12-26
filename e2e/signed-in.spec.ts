@@ -1128,4 +1128,236 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
       ),
     ).toEqual([]);
   });
+
+  test("WP1: signing out as Alice and signing in as Bob in the same tab leaks none of Alice's data", async ({
+    page,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    const bobToken = await clearUserData(request, "bob");
+
+    for (const title of ["Alice Vault Secret WP1", "Alice Second Private WP1"]) {
+      const res = await request.post("/api/snippets", {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        data: {
+          title,
+          code: "puts 'alice secret'",
+          language: "ruby",
+          tags: ["alice-secret-tag"],
+          isPublic: false,
+        },
+      });
+      expect(res.status()).toBe(201);
+    }
+    for (const name of ["Alice Secret Folder WP1", "Alice Extra Folder WP1"]) {
+      const res = await request.post("/api/collections", {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        data: { name, description: "Alice private" },
+      });
+      expect(res.status()).toBe(201);
+    }
+
+    const bobSnipRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${bobToken}` },
+      data: {
+        title: "Bob Own Snippet WP1",
+        code: "package main",
+        language: "go",
+        tags: ["bob-only-tag"],
+        isPublic: false,
+      },
+    });
+    expect(bobSnipRes.status()).toBe(201);
+    const bobColRes = await request.post("/api/collections", {
+      headers: { Authorization: `Bearer ${bobToken}` },
+      data: { name: "Bob Own Folder WP1", description: "Bob private" },
+    });
+    expect(bobColRes.status()).toBe(201);
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByText("Alice Vault Secret WP1")).toBeVisible();
+    await expect(page.getByText("#alice-secret-tag").first()).toBeVisible();
+
+    // Populate collections cache for Alice via command palette too
+    await page.getByRole("button", { name: /quick actions/i }).click();
+    await expect(page.getByRole("dialog").getByText("Alice Secret Folder WP1")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Sign out Alice and sign in Bob in the SAME tab (no reload)
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Log Out" }).click();
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+
+    await page.evaluate(() => sessionStorage.setItem("e2ePendingSignInUser", "bob"));
+    await page.getByRole("button", { name: /sign in with google/i }).click();
+
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+    await expect(page.getByText("Bob Own Snippet WP1")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText("Alice Vault Secret WP1")).toHaveCount(0);
+    await expect(page.getByText("Alice Second Private WP1")).toHaveCount(0);
+
+    // Sidebar counts, languages and tags must reflect Bob (1 snippet, 1 collection), never Alice (2, 2)
+    const aside = page.locator("aside").first();
+    await expect(aside.getByText("#bob-only-tag")).toBeVisible();
+    await expect(aside.getByText("#alice-secret-tag")).toHaveCount(0);
+    await expect(aside.getByText("go", { exact: true })).toBeVisible();
+    await expect(aside.getByText("ruby", { exact: true })).toHaveCount(0);
+
+    // Command palette must show Bob's items and none of Alice's
+    await page.getByRole("button", { name: /quick actions/i }).click();
+    const palette = page.getByRole("dialog");
+    await expect(palette.getByText("Bob Own Snippet WP1")).toBeVisible();
+    await expect(palette.getByText("Bob Own Folder WP1")).toBeVisible();
+    await expect(palette.getByText("Alice Vault Secret WP1")).toHaveCount(0);
+    await expect(palette.getByText("Alice Secret Folder WP1")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // Collections page must show only Bob's collection
+    await aside.getByRole("link", { name: /collections/i }).click();
+    await expect(page.getByText("Bob Own Folder WP1")).toBeVisible();
+    await expect(page.getByText("Alice Secret Folder WP1")).toHaveCount(0);
+
+    // Direct cross-tab switch (Bob -> Alice) closes any open editor draft and swaps data
+    await page.getByRole("button", { name: "New snippet", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toBeVisible();
+    await page.getByLabel("Title").fill("Bob Unsaved Draft");
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent("e2e:switch-user", { detail: "alice" })),
+    );
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toHaveCount(0);
+    await expect(page.getByText("Alice Secret Folder WP1")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText("Bob Own Folder WP1")).toHaveCount(0);
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("WP1: delayed Alice /api/snippets response arriving after switching to Bob never appears", async ({
+    page,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    const bobToken = await clearUserData(request, "bob");
+
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Delayed Secret WP1",
+        code: "const delayed = 'alice';",
+        language: "javascript",
+        isPublic: false,
+      },
+    });
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${bobToken}` },
+      data: {
+        title: "Bob Fresh Snippet WP1",
+        code: "const fresh = 'bob';",
+        language: "javascript",
+        isPublic: false,
+      },
+    });
+
+    let releaseAlice!: () => void;
+    const aliceGate = new Promise<void>((resolve) => {
+      releaseAlice = resolve;
+    });
+    let aliceIntercepted!: () => void;
+    const aliceSeen = new Promise<void>((resolve) => {
+      aliceIntercepted = resolve;
+    });
+
+    await page.route("**/api/snippets", async (route) => {
+      const authHeader = route.request().headers()["authorization"] ?? "";
+      const payloadPart = authHeader.split(".")[1];
+      const uid = payloadPart
+        ? (JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as { uid?: string })
+            .uid
+        : null;
+      if (uid === "alice") {
+        const res = await route.fetch();
+        const body = await res.text();
+        aliceIntercepted();
+        await aliceGate;
+        try {
+          await route.fulfill({
+            status: res.status(),
+            headers: res.headers(),
+            body,
+          });
+        } catch {
+          // Request may already have been aborted by AbortController on sign-out
+        }
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/?e2eAuth=alice", { waitUntil: "domcontentloaded" });
+    await aliceSeen;
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+
+    // Switch Alice -> Bob while Alice's /api/snippets request is still pending
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Log Out" }).click();
+    await expect(page.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+
+    await page.evaluate(() => sessionStorage.setItem("e2ePendingSignInUser", "bob"));
+    await page.getByRole("button", { name: /sign in with google/i }).click();
+    await expect(page.getByText("Bob Fresh Snippet WP1")).toBeVisible({ timeout: 5_000 });
+
+    // Now release Alice's delayed response and verify Bob's screen is unaffected
+    releaseAlice();
+    await page.waitForTimeout(500);
+    await expect(page.getByText("Alice Delayed Secret WP1")).toHaveCount(0);
+    await expect(page.getByText("Bob Fresh Snippet WP1")).toBeVisible();
+
+    await page.unroute("**/api/snippets");
+  });
+
+  test("WP1: token refresh for the same user keeps an open editor draft intact", async ({
+    page,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Stable Snippet WP1",
+        code: "const stable = 1;",
+        language: "typescript",
+        isPublic: false,
+      },
+    });
+
+    const tracker = await attachErrorAndCspTrackers(page);
+    await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
+    await expect(page.getByText("Alice Stable Snippet WP1")).toBeVisible();
+
+    // Open New Snippet editor and type an unsaved draft
+    await page.getByRole("button", { name: "New snippet", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toBeVisible();
+    await page.getByLabel("Title").fill("Unsaved Draft Through Refresh");
+    await page.getByLabel("Code", { exact: true }).fill("const draft = 123;");
+
+    let snippetFetchesAfterRefresh = 0;
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/snippets") snippetFetchesAfterRefresh++;
+    });
+
+    // Trigger same-user token refresh
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("e2e:token-refresh")));
+    await page.waitForTimeout(500);
+
+    await expect(page.getByRole("heading", { name: "New Snippet" })).toBeVisible();
+    await expect(page.getByLabel("Title")).toHaveValue("Unsaved Draft Through Refresh");
+    await expect(page.getByLabel("Code", { exact: true })).toHaveValue("const draft = 123;");
+    expect(snippetFetchesAfterRefresh).toBe(0);
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
 });
