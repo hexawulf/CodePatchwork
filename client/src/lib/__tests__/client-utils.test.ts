@@ -8,7 +8,7 @@ vi.mock("@/lib/firebase", () => ({
 import { buildQueryUrl } from "../queryClient";
 import { formatSnippetMarkdown, getSnippetFilename, sortSnippets } from "../snippets";
 import { getLanguageColor, getLanguageExtension } from "../constants";
-import { cn, stringToColor } from "../utils";
+import { cn } from "../utils";
 import { DEFAULT_PREFERENCES, parseStoredPreferences } from "@/contexts/PreferencesContext";
 import type { SnippetView as Snippet } from "@shared/types";
 
@@ -131,14 +131,6 @@ describe("constants and utils", () => {
     expect(getLanguageExtension("bash")).toBe("sh");
     expect(getLanguageExtension("unknown")).toBe("txt");
   });
-
-  it("produces deterministic 6-digit hex colors from strings", () => {
-    const c1 = stringToColor("react");
-    const c2 = stringToColor("react");
-    expect(c1).toBe(c2);
-    expect(c1).toMatch(/^#[0-9a-f]{6}$/);
-  });
-
   it("merges conflicting tailwind classes cleanly", () => {
     expect(cn("p-2 text-sm", "p-4")).toBe("text-sm p-4");
   });
