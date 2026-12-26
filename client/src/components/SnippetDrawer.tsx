@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
@@ -32,6 +33,7 @@ import { useAuthContext } from "@/contexts/AuthContext";
 import { usePreferences } from "@/contexts/PreferencesContext";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useCollectionContext } from "@/contexts/CollectionContext";
+import { libraryHref } from "@/hooks/useLibraryView";
 import { Button } from "@/components/ui/button";
 import CodeBlock from "./CodeBlock";
 import CommentSection from "./CommentSection";
@@ -62,12 +64,14 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
     openEditEditor,
     deleteSnippet,
     duplicateSnippet,
+    saveCopy,
     toggleFavorite,
     requestTogglePublic,
     pendingVisibilityIds,
     toggleLanguage,
     toggleTag,
   } = useSnippetContext();
+  const [, navigate] = useLocation();
   const { addSnippetToCollection, removeSnippetFromCollection } = useCollectionContext();
 
   const { isCopying: copiedCode, copy: copyCode } = useCopyToClipboard();
@@ -248,6 +252,22 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
                       <Download className="h-3.5 w-3.5" />
                       Download
                     </Button>
+                    {user && !isOwner && !isPublicView && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5 text-xs"
+                        onClick={() => {
+                          void saveCopy(snippet, () => {
+                            onClose();
+                            navigate(libraryHref("private"));
+                          });
+                        }}
+                      >
+                        <CopyPlus className="h-3.5 w-3.5" />
+                        Save a copy
+                      </Button>
+                    )}
                     {snippet.isPublic && snippet.shareId && (
                       <Button
                         size="sm"
@@ -424,7 +444,7 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
                   </div>
 
                   {/* Inline Collection Membership */}
-                  {user && !isPublicView && collections.length > 0 && (
+                  {user && isOwner && !isPublicView && collections.length > 0 && (
                     <div className="rounded-lg border border-border p-4">
                       <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         <FolderOpen className="h-3.5 w-3.5" />

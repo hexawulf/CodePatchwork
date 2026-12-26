@@ -52,6 +52,8 @@ interface SnippetCardProps {
   snippet: Snippet;
   viewMode: "grid" | "list";
   isPublicView?: boolean;
+  isGalleryView?: boolean;
+  onSaveCopy?: (snippet: Snippet) => void;
   onRemoveFromCollection?: (snippetId: number) => void;
   onSelectLanguage?: (language: string) => void;
   onSelectTag?: (tag: string) => void;
@@ -61,6 +63,8 @@ const SnippetCard = memo(function SnippetCard({
   snippet,
   viewMode,
   isPublicView = false,
+  isGalleryView = false,
+  onSaveCopy,
   onRemoveFromCollection,
   onSelectLanguage,
   onSelectTag,
@@ -210,6 +214,15 @@ const SnippetCard = memo(function SnippetCard({
                     <Download className="mr-2 h-4 w-4" />
                     Download file
                   </DropdownMenuItem>
+                  {isGalleryView && !isOwner && onSaveCopy && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => onSaveCopy(snippet)}>
+                        <CopyPlus className="mr-2 h-4 w-4" />
+                        Save a copy
+                      </DropdownMenuItem>
+                    </>
+                  )}
                   {isOwner && (
                     <>
                       <DropdownMenuSeparator />
@@ -282,13 +295,18 @@ const SnippetCard = memo(function SnippetCard({
                 {snippet.language}
               </span>
             ))}
-          {!isPublicView && snippet.isPublic && (
+          {isGalleryView && isOwner && (
+            <span className="inline-flex items-center rounded-md bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              Yours
+            </span>
+          )}
+          {!isPublicView && !isGalleryView && snippet.isPublic && (
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               <Globe className="h-3 w-3" aria-hidden="true" />
               Public
             </span>
           )}
-          {!isPublicView && !snippet.isPublic && (
+          {!isPublicView && !isGalleryView && !snippet.isPublic && (
             <span className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground">
               <Lock className="h-3 w-3" aria-hidden="true" />
               Private

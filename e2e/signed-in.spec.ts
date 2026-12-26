@@ -1915,4 +1915,223 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     expect(inFlightCalls).toBe(1);
     await page.unroute(`**/api/snippets/${s1.id}/publish`);
   });
+
+  test("WP4: signed-in Public gallery (/explore) with Alice and Bob — Yours badge, Save a copy, Hide mine, unpublish/delete sync, and signed-out redirect", async ({
+    browser,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    await clearUserData(request, "bob");
+
+    const pubRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Gallery Public WP4",
+        code: "def gallery():\n    return 'public'",
+        language: "python",
+        tags: ["alice-pub"],
+        isPublic: true,
+      },
+    });
+    expect(pubRes.status()).toBe(201);
+    const alicePub = (await pubRes.json()) as SnippetDto;
+
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Gallery Secret WP4",
+        code: "secret = True",
+        language: "python",
+        tags: ["alice-priv"],
+        isPublic: false,
+      },
+    });
+
+    const delRes = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "Alice Delete In Explore WP4",
+        code: "del_me = True",
+        language: "python",
+        isPublic: true,
+      },
+    });
+    expect(delRes.status()).toBe(201);
+
+    // 1. Signed-out /explore redirects to /
+    const anonCtx = await browser.newContext();
+    const anonPage = await anonCtx.newPage();
+    try {
+      await anonPage.goto("/explore", { waitUntil: "networkidle" });
+      await expect(anonPage).toHaveURL(/\/$/);
+      await expect(anonPage.getByRole("button", { name: /sign in with google/i })).toBeVisible();
+    } finally {
+      await anonCtx.close();
+    }
+
+    // 2. Bob on /explore
+    const bobCtx = await browser.newContext();
+    const bobPage = await bobCtx.newPage();
+    try {
+      const bobTracker = await attachErrorAndCspTrackers(bobPage);
+      await bobPage.goto("/explore?e2eAuth=bob", { waitUntil: "networkidle" });
+      await expect(bobPage.getByRole("heading", { level: 1, name: "Public gallery" })).toBeVisible();
+      await expect(bobPage.getByText("Snippets that people have published.")).toBeVisible();
+
+      // Header search is the only search input (no second search box)
+      await expect(bobPage.locator('input[type="text"], input[type="search"]')).toHaveCount(1);
+
+      // Sidebar hides Languages and Tags on /explore
+      const bobAside = bobPage.locator("aside").first();
+      await expect(bobAside.getByText("Languages", { exact: true })).toHaveCount(0);
+      await expect(bobAside.getByText("Tags", { exact: true })).toHaveCount(0);
+
+      // Bob sees Alice's public snippet without Yours badge or owner controls, never Alice's private
+      await expect(bobPage.getByText("Alice Gallery Secret WP4")).toHaveCount(0);
+      const aliceCardForBob = bobPage
+        .getByRole("article")
+        .filter({ hasText: "Alice Gallery Public WP4" });
+      await expect(aliceCardForBob).toBeVisible();
+      await expect(aliceCardForBob.getByText("Yours", { exact: true })).toHaveCount(0);
+      await expect(aliceCardForBob.getByRole("button", { name: /favorites/i })).toHaveCount(0);
+
+      await aliceCardForBob.getByRole("button", { name: "More options" }).click();
+      await expect(bobPage.getByRole("menuitem", { name: "Copy code" })).toBeVisible();
+      await expect(bobPage.getByRole("menuitem", { name: "Copy as Markdown" })).toBeVisible();
+      await expect(bobPage.getByRole("menuitem", { name: "Download file" })).toBeVisible();
+      await expect(bobPage.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
+      await expect(bobPage.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
+
+      // Save a copy -> creates private copy with same title and shows toast with "View"
+      await bobPage.getByRole("menuitem", { name: "Save a copy" }).click();
+      const viewBtn = bobPage.getByRole("button", { name: "View" });
+      await expect(viewBtn).toBeVisible();
+      await viewBtn.click();
+
+      await expect(bobPage).toHaveURL(/visibility=private/);
+      const bobCopyCard = bobPage
+        .getByRole("article")
+        .filter({ hasText: "Alice Gallery Public WP4" });
+      await expect(bobCopyCard).toBeVisible();
+      await expect(bobCopyCard.getByText("Private", { exact: true })).toBeVisible();
+
+      // Moving between Your Snippets and /explore clears search & filters
+      await bobPage.getByPlaceholder(/search snippets/i).fill("Alice Gallery");
+      await bobPage.getByPlaceholder(/search snippets/i).press("Enter");
+      await bobAside.getByRole("link", { name: "Public gallery" }).click();
+      await expect(bobPage).toHaveURL(/\/explore/);
+      await expect(bobPage.getByPlaceholder(/search snippets/i)).toHaveValue("");
+
+      expect(await bobTracker.getCspViolations()).toEqual([]);
+      expect(bobTracker.pageErrors).toEqual([]);
+      expect(bobTracker.serverErrors).toEqual([]);
+    } finally {
+      await bobCtx.close();
+    }
+
+    // 3. Alice on /explore: sees "Yours", Hide mine empty state, unpublish & delete sync both views
+    const aliceCtx = await browser.newContext();
+    const alicePage = await aliceCtx.newPage();
+    try {
+      const aliceTracker = await attachErrorAndCspTrackers(alicePage);
+      await alicePage.goto("/explore?e2eAuth=alice", { waitUntil: "networkidle" });
+      const aliceOwnCard = alicePage
+        .getByRole("article")
+        .filter({ hasText: "Alice Gallery Public WP4" });
+      await expect(aliceOwnCard).toBeVisible();
+      await expect(aliceOwnCard.getByText("Yours", { exact: true })).toBeVisible();
+
+      // Hide mine hides Alice's cards
+      const hideMine = alicePage.getByRole("switch", { name: "Hide mine" });
+      await hideMine.click();
+      await expect(aliceOwnCard).toHaveCount(0);
+      await hideMine.click();
+      await expect(aliceOwnCard).toBeVisible();
+
+      // Unpublish Alice's own snippet in /explore -> updates both gallery and Your Snippets
+      await aliceOwnCard.getByRole("button", { name: "More options" }).click();
+      await alicePage.getByRole("menuitem", { name: "Make private" }).click();
+      await expect(aliceOwnCard).toHaveCount(0);
+
+      // Delete own snippet in /explore -> updates both gallery and Your Snippets
+      const delCard = alicePage
+        .getByRole("article")
+        .filter({ hasText: "Alice Delete In Explore WP4" });
+      await delCard.getByRole("button", { name: "More options" }).click();
+      await alicePage.getByRole("menuitem", { name: "Delete" }).click();
+      await alicePage.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+      await expect(delCard).toHaveCount(0);
+
+      await alicePage.locator("aside").first().getByRole("link", { name: /^Private\b/ }).click();
+      await expect(alicePage.getByText("Alice Gallery Public WP4")).toBeVisible();
+      await expect(alicePage.getByText("Alice Delete In Explore WP4")).toHaveCount(0);
+
+      // Hide mine empty message when nobody else has published anything
+      await alicePage.route("**/api/public/snippets*", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([{ ...alicePub, isOwner: true }]),
+        }),
+      );
+      await alicePage.goto("/explore?e2eAuth=alice", { waitUntil: "networkidle" });
+      await expect(alicePage.getByText("Alice Gallery Public WP4")).toBeVisible();
+      await alicePage.getByRole("switch", { name: "Hide mine" }).click();
+      await expect(alicePage.getByText("Nobody else has published a snippet yet.")).toBeVisible();
+      await alicePage.unroute("**/api/public/snippets*");
+
+      expect(await aliceTracker.getCspViolations()).toEqual([]);
+      expect(aliceTracker.pageErrors).toEqual([]);
+      expect(aliceTracker.serverErrors).toEqual([]);
+    } finally {
+      await aliceCtx.close();
+      await clearUserData(request, "alice");
+      await clearUserData(request, "bob");
+    }
+  });
+
+  test("WP4: /explore passes axe 0 and geometry checks in both themes at 1440px and 390px", async ({
+    page,
+    request,
+  }) => {
+    const aliceToken = await clearUserData(request, "alice");
+    await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      data: {
+        title: "WP4 Explore Axe Snippet",
+        code: "export const explore = true;",
+        language: "typescript",
+        tags: ["explore"],
+        isPublic: true,
+      },
+    });
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      for (const theme of ["light", "dark"] as const) {
+        await page.addInitScript((t) => localStorage.setItem("theme", t), theme);
+        await page.goto("/explore?e2eAuth=alice", { waitUntil: "networkidle" });
+        await page.addStyleTag({
+          content:
+            "*, *::before, *::after { animation: none !important; transition: none !important; }",
+        });
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+          .toBe(theme === "dark");
+
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        );
+        expect(overflow, `explore overflow ${vp.width} ${theme}`).toBeLessThanOrEqual(0);
+
+        const axe = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+          .analyze();
+        expect(axe.violations, `explore axe ${vp.width} ${theme}`).toEqual([]);
+      }
+    }
+  });
 });

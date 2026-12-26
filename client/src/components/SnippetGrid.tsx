@@ -13,6 +13,8 @@ interface SnippetGridProps {
   error: Error | null;
   viewMode: "grid" | "list";
   isPublicView?: boolean;
+  isGalleryView?: boolean;
+  onSaveCopy?: (snippet: Snippet) => void;
   onRemoveFromCollection?: (snippetId: number) => void;
   onSelectLanguage?: (language: string) => void;
   onSelectTag?: (tag: string) => void;
@@ -41,6 +43,8 @@ export default function SnippetGrid({
   error,
   viewMode,
   isPublicView = false,
+  isGalleryView = false,
+  onSaveCopy,
   onRemoveFromCollection,
   onSelectLanguage,
   onSelectTag,
@@ -117,6 +121,8 @@ export default function SnippetGrid({
           snippet={snippet}
           viewMode={viewMode}
           isPublicView={isPublicView}
+          isGalleryView={isGalleryView}
+          onSaveCopy={onSaveCopy}
           onRemoveFromCollection={onRemoveFromCollection}
           onSelectLanguage={onSelectLanguage}
           onSelectTag={onSelectTag}

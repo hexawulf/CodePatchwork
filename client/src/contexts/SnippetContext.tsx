@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, useCallback, useRef, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, invalidateSnippetQueries } from "@/lib/queryClient";
 import type { InsertSnippet, LibraryMeta } from "@shared/schema";
@@ -45,6 +46,7 @@ interface SnippetContextType {
   createSnippet: (snippet: InsertSnippet) => Promise<Snippet>;
   updateSnippet: (id: number, snippet: Omit<InsertSnippet, "userId">) => Promise<Snippet>;
   duplicateSnippet: (snippet: Snippet) => Promise<Snippet>;
+  saveCopy: (snippet: Snippet, onView?: () => void) => Promise<Snippet | undefined>;
   deleteSnippet: (id: number) => Promise<void>;
   toggleFavorite: (id: number) => Promise<void>;
   togglePublic: (id: number) => Promise<Snippet | undefined>;
@@ -137,6 +139,17 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     setSelectedLanguages([]);
     setSelectedTags([]);
   }, []);
+
+  const [location] = useLocation();
+  const prevRouteRef = useRef(location.replace(/^\/demo(?=\/|$)/, "") || "/");
+  useEffect(() => {
+    const current = location.replace(/^\/demo(?=\/|$)/, "") || "/";
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = current;
+    if ((prev === "/" && current === "/explore") || (prev === "/explore" && current === "/")) {
+      clearFilters();
+    }
+  }, [location, clearFilters]);
 
   const patchCachedSnippets = useCallback(
     (updater: (list: Snippet[], queryKey: readonly unknown[]) => Snippet[]) => {
@@ -465,6 +478,51 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
     [createSnippetMutation],
   );
 
+  const saveCopy = useCallback(
+    async (snippet: Snippet, onView?: () => void): Promise<Snippet | undefined> => {
+      if (isDemoMode()) {
+        toast({ title: "Demo", description: DEMO_READ_ONLY_MESSAGE, variant: "destructive" });
+        return undefined;
+      }
+      try {
+        const created = await apiRequest<Snippet>("POST", "/api/snippets", {
+          title: snippet.title,
+          code: snippet.code,
+          language: snippet.language,
+          description: snippet.description ?? null,
+          tags: snippet.tags ?? [],
+          isFavorite: false,
+          isPublic: false,
+        });
+        void invalidateSnippetQueries(queryClient);
+        const handle = toast({
+          title: "Saved a private copy",
+          description: `"${created.title}" is now in your private snippets.`,
+          action: onView ? (
+            <ToastAction
+              altText="View private snippets"
+              onClick={() => {
+                handle.dismiss();
+                onView();
+              }}
+            >
+              View
+            </ToastAction>
+          ) : undefined,
+        });
+        return created;
+      } catch (error) {
+        toast({
+          title: "Error saving copy",
+          description: error instanceof Error ? error.message : "Could not save a copy.",
+          variant: "destructive",
+        });
+        return undefined;
+      }
+    },
+    [queryClient, toast],
+  );
+
   return (
     <SnippetContext.Provider
       value={{
@@ -500,6 +558,7 @@ export function SnippetProvider({ children }: { children: ReactNode }) {
         createSnippet: (snippet) => createSnippetMutation.mutateAsync(snippet),
         updateSnippet: (id, snippet) => updateSnippetMutation.mutateAsync({ id, snippet }),
         duplicateSnippet,
+        saveCopy,
         deleteSnippet: (id) => deleteSnippetMutation.mutateAsync(id),
         toggleFavorite: async (id) => {
           await toggleFavoriteMutation.mutateAsync(id);
