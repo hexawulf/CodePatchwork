@@ -67,7 +67,8 @@ const SnippetCard = memo(function SnippetCard({
 }: SnippetCardProps) {
   const {
     toggleFavorite,
-    togglePublic,
+    requestTogglePublic,
+    pendingVisibilityIds,
     deleteSnippet,
     duplicateSnippet,
     openInspector,
@@ -115,6 +116,7 @@ const SnippetCard = memo(function SnippetCard({
 
   return (
     <article
+      data-snippet-id={snippet.id}
       className={cn(
         "group flex flex-col rounded-xl border border-border bg-card shadow-sm transition-all duration-150 hover:border-primary/40 hover:shadow-md overflow-hidden",
         viewMode === "list" && "md:flex-row",
@@ -223,7 +225,10 @@ const SnippetCard = memo(function SnippetCard({
                         <Share2 className="mr-2 h-4 w-4" />
                         {isSharing ? "Creating link..." : "Share link"}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => togglePublic(snippet.id)}>
+                      <DropdownMenuItem
+                        onClick={() => requestTogglePublic(snippet)}
+                        disabled={pendingVisibilityIds.has(snippet.id)}
+                      >
                         <Globe className="mr-2 h-4 w-4" />
                         {snippet.isPublic ? "Make private" : "Make public"}
                       </DropdownMenuItem>

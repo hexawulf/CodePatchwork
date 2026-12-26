@@ -63,7 +63,8 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
     deleteSnippet,
     duplicateSnippet,
     toggleFavorite,
-    togglePublic,
+    requestTogglePublic,
+    pendingVisibilityIds,
     toggleLanguage,
     toggleTag,
   } = useSnippetContext();
@@ -272,7 +273,8 @@ export default function SnippetDrawer({ snippet, onClose, isPublicView = false }
                         size="sm"
                         variant="ghost"
                         className="h-8 gap-1.5 text-xs"
-                        onClick={() => togglePublic(snippet.id)}
+                        disabled={pendingVisibilityIds.has(snippet.id)}
+                        onClick={() => requestTogglePublic(snippet)}
                       >
                         <Globe className="h-3.5 w-3.5" />
                         {snippet.isPublic ? "Make Private" : "Publish"}

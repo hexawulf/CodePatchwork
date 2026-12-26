@@ -152,7 +152,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.getByLabel("Tags").fill("e2e");
     await page.getByLabel("Tags").press("Enter");
     await page.getByLabel("Code", { exact: true }).fill("export const answer = 42;");
-    await page.getByRole("button", { name: "Create Snippet" }).click();
+    await page.getByRole("button", { name: "Save as private" }).click();
 
     const card = page.getByRole("article").filter({ hasText: "Alice Primary Snippet" });
     await expect(card).toBeVisible();
@@ -209,7 +209,7 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     await page.keyboard.type("console.log('keyboard');");
 
     // Tab indents inside the code field; Shift+Tab leaves it and wraps round to the submit button.
-    const createBtn = page.getByRole("button", { name: "Create Snippet" });
+    const createBtn = page.getByRole("button", { name: "Save as private" });
     for (let i = 0; i < 25; i++) {
       const focused = await createBtn.evaluate((el) => document.activeElement === el);
       if (focused) break;
@@ -346,10 +346,11 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     const tracker = await attachErrorAndCspTrackers(page);
     await page.goto("/?e2eAuth=alice", { waitUntil: "networkidle" });
 
-    // Open drawer, publish, generate share link
+    // Open drawer, publish (confirm dialog), generate share link
     const card = page.getByRole("article").filter({ hasText: "Alice Shareable Snippet" });
     await card.getByRole("button", { name: "Inspect snippet" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Make Private" })).toBeVisible();
 
     await page.getByRole("dialog").getByRole("button", { name: "Share", exact: true }).click();
@@ -1724,5 +1725,194 @@ test.describe("Signed-in E2E flows (real browser, no server bypass)", () => {
     } finally {
       await clearUserData(request, "alice-227");
     }
+  });
+
+  test("WP5: new snippet editor defaults private even on Public tab, labels submit by visibility, and toast names result", async ({
+    page,
+    request,
+  }) => {
+    await clearUserData(request, "alice");
+    const tracker = await attachErrorAndCspTrackers(page);
+
+    await page.goto("/?e2eAuth=alice&visibility=public", { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "New snippet", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: "Save as private" })).toBeVisible();
+    await expect(dialog.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+
+    await dialog.getByRole("switch").click();
+    await expect(dialog.getByRole("button", { name: "Save as public" })).toBeVisible();
+    await dialog.getByRole("switch").click();
+    await expect(dialog.getByRole("button", { name: "Save as private" })).toBeVisible();
+
+    await dialog.getByLabel("Title").fill("WP5 Private Default");
+    await dialog.getByLabel("Code", { exact: true }).fill("const p = 1;");
+    await dialog.getByRole("button", { name: "Save as private" }).click();
+
+    await expect(page.getByText("Saved as private").first()).toBeVisible();
+    const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+    await expect(visNav.getByRole("link", { name: /Private\s*1/ })).toBeVisible();
+
+    expect(await tracker.getCspViolations()).toEqual([]);
+    expect(tracker.pageErrors).toEqual([]);
+    expect(tracker.serverErrors).toEqual([]);
+  });
+
+  test("WP5: publish confirms (cancel/confirm + focus), make private has Undo (double-click safe), 500 rollback, and single-flight lock", async ({
+    page,
+    request,
+  }) => {
+    const token = await clearUserData(request, "alice");
+    const r1 = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP5 First Private",
+        code: "const one = 1;",
+        language: "typescript",
+        isPublic: false,
+      },
+    });
+    const s1 = (await r1.json()) as SnippetDto;
+    const r2 = await request.post("/api/snippets", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        title: "WP5 Second Private",
+        code: "const two = 2;",
+        language: "typescript",
+        isPublic: false,
+      },
+    });
+    expect(r2.status()).toBe(201);
+
+    let publishRequests = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && /\/api\/snippets\/\d+\/publish$/.test(new URL(req.url()).pathname)) {
+        publishRequests++;
+      }
+    });
+
+    await page.goto("/?e2eAuth=alice&visibility=private", { waitUntil: "networkidle" });
+    const visNav = page.getByRole("navigation", { name: "Snippet visibility" });
+    await expect(visNav.getByRole("link", { name: /Private\s*2/ })).toBeVisible();
+
+    // 1. Publish -> Cancel: dialog asks with exact copy, Cancel has focus, 0 requests on Cancel
+    const firstCard = page.getByRole("article").filter({ hasText: "WP5 First Private" });
+    await firstCard.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make public" }).click();
+
+    const confirmDlg = page.getByRole("alertdialog");
+    await expect(confirmDlg.getByRole("heading", { name: "Make this snippet public?" })).toBeVisible();
+    await expect(confirmDlg).toContainText(
+      "Anyone can find and copy \u201CWP5 First Private\u201D in the public gallery.",
+    );
+    const cancelBtn = confirmDlg.getByRole("button", { name: "Cancel" });
+    await expect(cancelBtn).toBeFocused();
+    await cancelBtn.click();
+    await expect(confirmDlg).toHaveCount(0);
+    expect(publishRequests).toBe(0);
+    await expect(firstCard).toBeVisible();
+
+    // 2. Publish -> Confirm: card leaves Private tab immediately, counts follow, focus moves to next card (not body)
+    await firstCard.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make public" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
+
+    await expect(firstCard).toHaveCount(0);
+    await expect(visNav.getByRole("link", { name: /Private\s*1/ })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*1/ })).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          tag: document.activeElement?.tagName ?? "",
+          inArticle: Boolean(document.activeElement?.closest("article")),
+        })),
+      )
+      .toEqual({ tag: "BUTTON", inArticle: true });
+
+    // 3. Publish last private card -> focus moves to main heading h1, never body
+    const secondCard = page.getByRole("article").filter({ hasText: "WP5 Second Private" });
+    await secondCard.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make public" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
+    await expect(secondCard).toHaveCount(0);
+    await expect(page.getByText("No private snippets")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName ?? ""))
+      .toBe("H1");
+
+    // 4. Make private happens at once with Undo toast mentioning share links; double-clicking Undo fires 1 request
+    await visNav.getByRole("link", { name: /Public\s*2/ }).click();
+    await expect(page).toHaveURL(/visibility=public/);
+    const pubCard1 = page.getByRole("article").filter({ hasText: "WP5 First Private" });
+    await expect(pubCard1).toBeVisible();
+
+    const beforeMakePriv = publishRequests;
+    await pubCard1.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Make private" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(pubCard1).toHaveCount(0);
+    await expect(visNav.getByRole("link", { name: /Private\s*1/ })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*1/ })).toBeVisible();
+
+    await expect(page.getByText(/share links stop working/i).first()).toBeVisible();
+    const undoBtn = page.getByRole("button", { name: "Undo" });
+    await expect(undoBtn).toBeVisible();
+    // Double-click Undo synchronously in DOM to verify single execution
+    await undoBtn.evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
+    await expect(page.getByRole("article").filter({ hasText: "WP5 First Private" })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*2/ })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Private\s*0/ })).toBeVisible();
+    expect(publishRequests - beforeMakePriv).toBe(2); // 1 make-private + 1 undo
+
+    // 5. Forced 500 rolls back card and counts
+    await page.route(`**/api/snippets/${s1.id}/publish`, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Simulated publish failure" }),
+      }),
+    );
+    await page
+      .getByRole("article")
+      .filter({ hasText: "WP5 First Private" })
+      .getByRole("button", { name: "More options" })
+      .click();
+    await page.getByRole("menuitem", { name: "Make private" }).click();
+    await expect(page.getByText("Error updating visibility").first()).toBeVisible();
+    await expect(page.getByRole("article").filter({ hasText: "WP5 First Private" })).toBeVisible();
+    await expect(visNav.getByRole("link", { name: /Public\s*2/ })).toBeVisible();
+    await page.unroute(`**/api/snippets/${s1.id}/publish`);
+
+    // 6. Double-click while a request runs sends EXACTLY ONE request
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    let inFlightCalls = 0;
+    await page.route(`**/api/snippets/${s1.id}/publish`, async (route) => {
+      inFlightCalls++;
+      await slowGate;
+      await route.continue();
+    });
+
+    await page
+      .getByRole("article")
+      .filter({ hasText: "WP5 First Private" })
+      .getByRole("button", { name: "Inspect snippet" })
+      .click();
+    const drawerMakePriv = page.getByRole("dialog").getByRole("button", { name: "Make Private" });
+    await expect(drawerMakePriv).toBeVisible();
+    await drawerMakePriv.evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
+    await page.waitForTimeout(200);
+    releaseSlow();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Publish" })).toBeVisible();
+    expect(inFlightCalls).toBe(1);
+    await page.unroute(`**/api/snippets/${s1.id}/publish`);
   });
 });

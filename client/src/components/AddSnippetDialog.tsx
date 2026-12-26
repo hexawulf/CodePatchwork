@@ -349,12 +349,12 @@ export default function AddSnippetDialog({
             </Button>
             <Button type="submit" disabled={isSubmitting}>
               {isSubmitting
-                ? isEditMode
-                  ? "Saving..."
-                  : "Creating..."
+                ? "Saving..."
                 : isEditMode
                   ? "Save Changes"
-                  : "Create Snippet"}
+                  : isPublic
+                    ? "Save as public"
+                    : "Save as private"}
             </Button>
           </DialogFooter>
         </form>

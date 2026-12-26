@@ -6,6 +6,7 @@ import CommandPalette from "./CommandPalette";
 import AddSnippetDialog from "./AddSnippetDialog";
 import ImportExportDialog from "./ImportExportDialog";
 import AboutModal from "./AboutModal";
+import PublishConfirmDialog from "./PublishConfirmDialog";
 import { useSnippetContext } from "@/contexts/SnippetContext";
 import { useAuthContext } from "@/contexts/AuthContext";
 
@@ -31,6 +32,11 @@ export default function Layout({ children, isPublicView = false }: LayoutProps) 
     isEditorOpen,
     openCreateEditor,
     closeEditor,
+    publishConfirmSnippet,
+    confirmPublish,
+    cancelPublishConfirm,
+    focusAfterVisibilityRemoval,
+    pendingVisibilityIds,
     isCommandOpen,
     setCommandOpen,
     isImportExportOpen,
@@ -117,6 +123,16 @@ export default function Layout({ children, isPublicView = false }: LayoutProps) 
       )}
 
       {isAboutOpen && <AboutModal open={isAboutOpen} onOpenChange={setAboutOpen} />}
+
+      <PublishConfirmDialog
+        snippet={publishConfirmSnippet}
+        isPending={
+          publishConfirmSnippet ? pendingVisibilityIds.has(publishConfirmSnippet.id) : false
+        }
+        onCancel={cancelPublishConfirm}
+        onConfirm={confirmPublish}
+        onAfterConfirmClose={focusAfterVisibilityRemoval}
+      />
     </div>
   );
 }

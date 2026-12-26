@@ -204,7 +204,12 @@ export default function Home() {
     <Layout>
       <div className="mb-4">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Your Snippets</h1>
+          <h1
+            tabIndex={-1}
+            className="text-2xl font-bold tracking-tight text-foreground focus:outline-none"
+          >
+            Your Snippets
+          </h1>
           {isFetching && !isLoading && (
             <span className="h-2 w-2 animate-pulse rounded-full bg-primary" title="Syncing" />
           )}
